@@ -1,0 +1,10 @@
+{
+  "name": "lavasearch",
+  "version": "1.0.0",
+  "description": "Vulkan-accelerated vector search",
+  "homepage": "https://github.com/ybubnov/lavasearch",
+  "dependencies": [
+    "vulkan-headers",
+    "shader-slang"
+  ]
+}
