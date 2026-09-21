@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: 2025-2026 Yakau Bubnou
+// SPDX-FileType: SOURCE
+
+#pragma once
+
+#include <filesystem>
+#include <iostream>
+#include <list>
+
+#include <vulkan/vulkan.hpp>
+
+
+namespace moltensearch {
+namespace native {
+
+
+struct buffer {
+    using deleter_type = std::function<void(buffer* p)>;
+
+    vk::Buffer* ptr;
+
+    buffer(vk::Buffer* p)
+    : ptr(p)
+    {}
+};
+
+
+struct buffer_deleter {
+    std::list<buffer::deleter_type> deleters;
+
+    buffer_deleter()
+    : deleters()
+    {}
+
+    buffer_deleter(buffer::deleter_type deleter)
+    : deleters({deleter})
+    {}
+
+    void
+    invoke_before_destroy(buffer::deleter_type&& deleter)
+    {
+        deleters.push_back(std::move(deleter));
+    }
+
+    void
+    operator()(buffer* b)
+    {
+        for (auto& deleter : deleters) {
+            deleter(b);
+        }
+
+        b->ptr->release();
+        b->ptr = nullptr;
+        delete b;
+    }
+};
+
+
+shared_buffer
+make_buffer(vk::Buffer* p);
+
+
+shared_buffer
+make_buffer(vk::Buffer* p, buffer::deleter_type deleter);
+
+
+struct device {
+    vk::UniqueHandle<vk::Instance> instance;
+    vk::PhysicalDevice physical_device;
+    vk::UniqueHandle<vk::Device> ptr;
+    vk::UniqueHandle<vk::PipelineCache> cache;
+};
+
+
+shared_device
+make_device();
+
+
+struct kernel {
+    vk::UniqueHandle<vk::ShaderModule> function;
+    vk::UniqueHandle<vk::DescriptorSetLayout> descriptors_layout;
+    vk::UniqueHandle<vk::PipelineLayout> pipeline_layout;
+    vk::UniqueHandle<vk::ComputePipeline> pipeline;
+};
+
+
+shared_kernel
+make_kernel(const shared_device& device, const std::string& name);
+
+
+} // namespace native
+} // namespace moltensearch

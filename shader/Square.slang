@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: 2026 Yakau Bubnou
 // SPDX-FileType: SOURCE
 
+[require(SPV_KHR_bfloat16)]
+
 [[vk::binding(0, 0)]] RWStructuredBuffer<int> InBuffer;
 [[vk::binding(1, 0)]] RWStructuredBuffer<int> OutBuffer;
 

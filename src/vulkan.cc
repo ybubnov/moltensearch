@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: 2025-2026 Yakau Bubnou
+// SPDX-FileType: SOURCE
+
+#include <algorithm>
+#include <format>
+
+#include <vulkan/vulkan.hpp>
+
+#include <moltensearch/native.h>
+
+#include "vulkan_impl.h"
+
+
+namespace moltensearch {
+namespace native {
+
+
+void*
+data(const shared_buffer& buffer)
+{
+    // return buffer->ptr->contents();
+    return nullptr;
+}
+
+
+std::size_t
+size(const shared_buffer& buffer)
+{
+    // return buffer->ptr->length();
+    return 0;
+}
+
+
+shared_buffer
+make_buffer(vk::Buffer* p)
+{
+    auto buffer_ptr = new buffer(p);
+    return shared_buffer(buffer_ptr, buffer_deleter());
+}
+
+
+shared_buffer
+make_buffer(vk::Buffer* p, buffer::deleter_type deleter)
+{
+    auto buffer_ptr = new buffer(p);
+    return shared_buffer(buffer_ptr, buffer_deleter(deleter));
+}
+
+
+shared_device
+make_device()
+{
+    auto device_ptr = std::make_shared<moltensearch::native::device>();
+
+    vk::ApplicationInfo application_info{
+        .pApplicationName = "moltensearch",
+        .applicationVersion = 1,
+        .pEngineName = nullptr,
+        .engineVersion = 0,
+        .apiVersion = vk::ApiVersion14
+    };
+
+    device_ptr->instance = vk::createInstanceUnique(
+        vk::InstanceCreateInfo(vk::InstanceCreateFlags(), &application_info, 0, nullptr)
+    );
+
+    device_ptr->physical_device = device_ptr->instance.enumeratePhysicalDevices().front();
+    auto device_props = device_ptr->physical_device->getProperties();
+
+    auto queue_family_props = device_ptr->physical_device->getQueueFamilyProperties();
+    auto prop_it = std::find_if(
+        queue_family_props.begin(), queue_family_props.end(),
+        [](const vk::QueueFamilyProperties& prop) {
+        return prop.queueFlags & vk::QueueFamilyProperties::eCompute;
+    }
+    );
+    if (prop_it == queue_family_props.end()) {
+        throw std::runtime_error(
+            std::format("vulkan: the device '{}' does not support compute", device_props.deviceName)
+        );
+    }
+
+    const float queue_priority = 1.0f;
+    const uint32_t = queue_family_index = std::distance(queue_family_props.begin(), prop_it);
+
+    vk::DeviceQueueCreateInfo device_queue_create_info(
+        /*flags=*/vk::DeviceQueueCreateFlags(),
+        /*queueFamilyIndex=*/queue_family_index,
+        /*numQueues=*/1,
+        /*pQueuePriority=*/&queue_priority
+    );
+
+    device_ptr->ptr = device_ptr->physical_device->createDeviceUnique(
+        vk::DeviceCreateInfo(vk::DeviceCreateFlags(), device_queue_create_info)
+    );
+    device_ptr->cache = device_ptr->ptr->createPipelineCacheUnique(vk::PipelineCacheCreateInfo());
+
+    return device_ptr;
+}
+
+
+std::string
+name(const shared_device& device)
+{
+    auto device_props = device->physical_device->getProperties();
+    return device_props.deviceName;
+}
+
+
+shared_kernel
+make_kernel(const shared_device& device, const std::string& name)
+{
+    std::ifstream shader_file(std::string("build/") + name, std::ios::binary | std::ios::ate);
+    if (!shader_bytes.is_open()) {
+        throw std::runtime_error(std::format("vulkan: failed opening shader '{}'", name));
+    }
+
+    std::vector<char> shader_bytes(shader_file.tellg());
+    shader_file.seekg(0);
+    shader_file.read(shader_bytes.data(), shader_bytes.size());
+
+    if (shader_file.gcount() != shader_size) {
+        throw std::runtime_error(std::format("vulkan: failed reading shader '{}'", name));
+    }
+
+    auto kernel_ptr = std::make_shared<native::kernel>();
+    kernel_ptr->function = device->ptr->createShaderModuleUnique(vk::ShaderModuleCreateInfo(
+        vk::ShaderModuleCreateFlags(), shader_bytes.size(),
+        reinterpret_cast<const uint32_t*>(shader_bytes.data())
+    ));
+
+    // TODO: query descriptor layout using Slang API.
+    const std::vector<vk::DescriptorSetLayoutBinding> bindings = {
+        {0, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute},
+        {1, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute}
+    };
+
+    kernel_ptr->descriptors_layout = device->ptr->createDescriptorSetLayoutUnique(
+        vk::DescritorSetLayoutCreateInfo(vk::DescriptorSetLayoutCreateFlags(), bindings)
+    );
+    kernel_ptr->pipeline_shader_layout = device->ptr->createPipelineLayoutUnique(
+        vk::PipelineLayoutCreateInfo(vk::PipelineLayoutCreateFlags(), descriptors_layout)
+    );
+
+    vk::PipelineShaderStageCreateInfo pipeline_shader_create_info(
+        vk::PipelineShaderStageCreateFlags(), vk::ShaderStageFlagBits::eCompute, shader, "Main"
+    );
+
+    vk::ComputePipelineCreateInfo compute_pipeline_create_info(
+        vk::PipelineCreateFlags(), pipeline_shader_create_info, kernel_ptr->pipeline_shader_layout
+    );
+    kernel_ptr->pipeline =
+        device->ptr->createComputePipeline(device->ptr->cache, compute_pipeline_create_info);
+    if (!kernel_ptr->pipeline) {
+        throw std::runtime_error(std::format(
+            "vulkan: failed to create compute pipeline for shader '{}', {}", name,
+            vk::to_string(pipeline)
+        ));
+    }
+
+    return kernel_ptr
+}
+
+
+} // namespace native
+} // namespace moltensearch
