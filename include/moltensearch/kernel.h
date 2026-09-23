@@ -206,12 +206,12 @@ public:
     /// \ref kernel_task::operator()(std::function<void()>), or \ref kernel_task::operator()()
     /// therefore there is no need to call this method manually.
     void
-    encode(hardware_function_encoder encoder)
+    encode(hardware_function_encoder& encoder)
     {
         return encode(encoder, std::index_sequence_for<Args...>{});
     }
 
-    /// Immideately schedules execution of the kernel task by a hardware accelerator.
+    /// Immediately schedules execution of the kernel task by a hardware accelerator.
     ///
     /// The accelerator keeps a queue of tasks and executes them in batches, so once a batch is
     /// assembled, accelerator starts processing it. This behaviour could be changed by calling
@@ -281,7 +281,7 @@ public:
 protected:
     template <std::size_t... Indices>
     void
-    encode(hardware_function_encoder encoder, std::index_sequence<Indices...>)
+    encode(hardware_function_encoder& encoder, std::index_sequence<Indices...>)
     {
         encoder.initialize(_M_kernel.name(), _M_kernel.get_vulkan_kernel());
 

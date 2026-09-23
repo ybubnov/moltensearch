@@ -83,8 +83,9 @@ public:
         //
         // The main advantage of this approach is that the task and all its associated
         // memory will be released as a result of calling this callback.
-        auto future =
-            (*task_ptr)([task_ptr = task_ptr]() { task_ptr->make_ready_at_thread_exit(); });
+        auto future = (*task_ptr)(/*callback=*/[task_ptr = task_ptr]() {
+            task_ptr->make_ready_at_thread_exit();
+        });
 
         _M_future = std::make_shared<future_type::element_type>(
             std::bind(&std::shared_future<void>::wait, std::move(future))

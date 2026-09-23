@@ -32,25 +32,10 @@ hardware_accelerator::hardware_accelerator(
 {}
 
 
-hardware_accelerator::hardware_accelerator(std::size_t thread_capacity)
-: _M_device(native::make_device()),
-  _M_kernels(std::make_shared<kernel_container_type>(/*bucket_size=*/128)),
-  _M_thread(std::make_shared<recursive_kernel_thread>(_M_device, thread_capacity))
-{
-    /*
-    auto make_shared_pointer = [](auto p) {
-        using value_type = std::remove_pointer_t<decltype(p)>;
-        return std::shared_ptr<value_type>((value_type*)p, [](value_type* ptr) { CFRelease(ptr); });
-    };
-    */
-}
-
-
 std::size_t
 hardware_accelerator::max_buffer_size() const
 {
-    // return _M_device->ptr->maxBufferLength();
-    return 0;
+    return native::max_buffer_size(_M_device);
 }
 
 
@@ -85,9 +70,7 @@ hardware_accelerator::set_allocator(hardware_accelerator::allocator_type alloc)
 std::string
 hardware_accelerator::name() const
 {
-    // auto device_name = _M_device->ptr->name();
-    // return std::string(device_name->utf8String(), device_name->length());
-    return "";
+    return native::device_name(_M_device);
 }
 
 

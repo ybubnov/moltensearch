@@ -22,17 +22,28 @@ data(const shared_buffer& buffer);
 std::size_t
 size(const shared_buffer& buffer);
 
-
 struct device;
 using shared_device = std::shared_ptr<device>;
 
 
 std::string
-name(const shared_device& device);
+device_name(const shared_device& device);
+
+
+std::size_t
+max_buffer_size(const shared_device& device);
+
+
+std::size_t
+max_threads_per_threadgroup(const shared_device& device);
 
 
 struct kernel;
 using shared_kernel = std::shared_ptr<kernel>;
+
+
+std::string
+kernel_name(const shared_kernel& kernel);
 
 
 } // namespace native

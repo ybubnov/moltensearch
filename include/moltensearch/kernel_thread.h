@@ -88,10 +88,10 @@ private:
     encode(const void* data, std::size_t size);
 
     void
-    encode(native::shared_buffer buffer, std::size_t offset);
+    encode(const native::shared_buffer& buffer, std::size_t offset);
 
     void
-    encode_memory_barrier(native::shared_buffer buffer);
+    encode_memory_barrier(const native::shared_buffer& buffer);
 
     void
     on_completed(kernel_callback_type callback);
@@ -100,7 +100,7 @@ public:
     hardware_function_encoder(const std::shared_ptr<kernel_queue>& queue, allocator_type alloc);
 
     void
-    initialize(const std::string& name, const native::shared_kernel kernel);
+    initialize(const std::string& name, const native::shared_kernel& kernel);
 
     template <typename T, immutable_scalar_t<T> Scalar>
     void
@@ -193,19 +193,17 @@ private:
 
     bool _M_committed;
 
-    /// Register callback, which will be executed on a command completion.
-    ///
-    /// Completion handler is executed once all commands in a command buffer are
-    /// completed. All registered handlers are executed.
-    void
-    on_completed(kernel_callback_type callback);
-
 public:
     kernel_thread(const kernel_thread&) noexcept = default;
 
-    kernel_thread(const kernel_queue& queue, std::size_t capacity, allocator_type alloc);
+    kernel_thread(
+        const std::shared_ptr<kernel_queue>& queue_ptr, std::size_t capacity, allocator_type alloc
+    );
 
     ~kernel_thread();
+
+    kernel_thread
+    fork();
 
     std::size_t
     size() const;
@@ -255,14 +253,13 @@ public:
 private:
     allocator_type _M_allocator;
 
-    std::shared_ptr<kernel_queue> _M_queue;
     std::shared_ptr<kernel_thread> _M_thread;
     std::size_t _M_thread_capacity;
 
 public:
     recursive_kernel_thread(const recursive_kernel_thread&) noexcept = default;
 
-    recursive_kernel_thread(native::shared_device device, std::size_t thread_capacity);
+    recursive_kernel_thread(const native::shared_device& device, std::size_t thread_capacity);
 
     allocator_type
     get_allocator() const

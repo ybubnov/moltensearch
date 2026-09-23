@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2025-2026 Yakau Bubnou
 // SPDX-FileType: SOURCE
 
+#include <atomic>
+#include <functional>
+#include <queue>
+
 #include <moltensearch/kernel_thread.h>
 
 #include "vulkan_impl.h"
@@ -11,49 +15,150 @@ namespace moltensearch {
 
 
 struct kernel_queue {
-    std::size_t id;
+    // These static attributes maintain the implementation of the asynchronous
+    // callbacks execution. A separate thread keeps an infinite loop over the
+    // backlog and calls the added callbacks in a FIFO order.
+    //
+    // Backlog size monotonically increases and launches only a single thread for
+    // processing the registered callbacks.
+    static std::queue<kernel_callback_type> backlog;
+    static std::once_flag backlog_once;
+    static std::mutex backlog_mu;
+    static std::atomic<std::size_t> backlog_size;
 
-    NS::SharedPtr<MTL::CommandQueue> queue;
-    NS::SharedPtr<MTL::CommandBuffer> commands;
-    NS::SharedPtr<MTL::ComputeCommandEncoder> encoder;
-    NS::SharedPtr<MTL::Event> event;
-
-    kernel_queue() {}
-
-    kernel_queue(metal::shared_device device)
-    : id(0),
-      queue(NS::TransferPtr(device->ptr->newCommandQueue())),
-      commands(NS::TransferPtr(queue->commandBuffer())),
-      encoder(NS::TransferPtr(commands->computeCommandEncoder(MTL::DispatchTypeConcurrent))),
-      event(NS::TransferPtr(device->ptr->newEvent()))
+    static void
+    on_completed(kernel_callback_type&& callback)
     {
-        auto label = NS::TransferPtr(NS::String::string("moltensearch", NS::UTF8StringEncoding));
-        queue->setLabel(label.get());
+        std::lock_guard<std::mutex> __lock(backlog_mu);
+        backlog.push(std::move(callback));
+        ++backlog_size;
+        backlog_size.notify_one();
+    }
+
+    static void
+    dispatch_backlog()
+    {
+        std::size_t old = 0;
+        while (true) {
+            backlog_size.wait(old);
+            old = backlog_size.load();
+            std::lock_guard __lock(backlog_mu);
+
+            while (!backlog.empty()) {
+                auto& cb = backlog.front();
+                cb();
+                backlog.pop();
+            }
+        }
+    }
+
+    static void
+    dispatch_backlog_thread()
+    {
+        std::call_once(backlog_once, []() {
+            std::thread t(dispatch_backlog);
+            t.detach();
+        });
+    }
+
+    // Keep the pointer to the Vulkan device, since it's used to create a command buffer
+    // on the queue partitioning (when the kernel thread committed a complete batch).
+    native::shared_device device;
+    vk::Queue queue;
+    vk::CommandBuffer commands;
+
+    // Signals should outlive the kernel queue instance, therefore we keep them as
+    // shared pointers: semaphores connect adjacent queues, and fence synchronizes
+    // access to the GPU-backed tensors with the host process.
+    vk::SharedHandle<vk::Semaphore> prev_sem;
+    vk::SharedHandle<vk::Semaphore> next_sem;
+    vk::SharedHandle<vk::Fence> fence;
+
+    /// The \ref kernel_queue constructor.
+    ///
+    /// The constructor creates an empty (1) command buffer, (2) a fence used to keep track
+    /// of the command buffer completion, and (3) semaphore to ensure that command buffers
+    /// are executed sequentially.
+    kernel_queue(const native::shared_device& device_ptr)
+    : device(device_ptr),
+      queue(make_command_queue(device_ptr)),
+      commands(make_command_buffer(device_ptr)),
+      prev_sem(nullptr),
+      next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
+      fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo())),
+    {
+        kernel_queue::dispatch_backlog_thread();
+
+        // Put into the queue backlog a synchronization primitive, so that promise, that
+        // is set in the kernel thread only released, when the device processed the
+        // command buffer and updated the fence state.
+        on_completed([fence = fence, device = device]() {
+            device->ptr->waitForFences({fence}, /*waitAll=*/true, /*timeout=*/uint64_t(-1));
+        });
+    }
+
+    static vk::Queue
+    make_command_queue(const native::shared_device& device)
+    {
+        return device->ptr->getQueue(device->queue_family_index, 0);
+    }
+
+    static vk::CommandBuffer
+    make_command_buffer(const native::shared_device& device)
+    {
+        auto command_buffers = device->ptr->allocateCommandBuffers(vk::CommandBufferAllocateInfo(
+            device->ptr->command_pool.get(), vk::CommandBufferLevel::ePrimary, 1
+        ));
+
+        auto commands = command_buffers.front();
+        commands.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+        return commands;
     }
 
     kernel_queue
     partition()
     {
-        kernel_queue kq = *this;
-
-        kq.id++;
-        kq.commands = NS::TransferPtr(kq.queue->commandBuffer());
-        kq.commands->enqueue();
-        kq.commands->encodeWait(kq.event.get(), id);
-
-        auto encoder = kq.commands->computeCommandEncoder(MTL::DispatchTypeConcurrent);
-        kq.encoder = NS::TransferPtr(encoder);
-        return kq;
+        return kernel_queue(device);
     }
 
+    /// Registers a completion handler that GPU devices calls immediately after the GPU
+    /// finishes runnings commands in the command buffer.
     void
     on_completed(kernel_callback_type callback)
     {
-        commands->addCompletedHandler([callback = callback](const MTL::CommandBuffer* buf) {
-            callback();
-        });
+        kernel_queue::on_completed(std::move(callback));
+    }
+
+    /// \copydoc on_completed(kernel_callback_type)
+    void
+    on_completed(kernel_callback_type&& callback)
+    {
+        kernel_queue::on_completed(std::move(callback));
+    }
+
+    void
+    commit()
+    {
+        // TODO: encode wait semaphore in the submission command.
+
+        vk::SubmitInfo submit_info(
+            /*waitSemaphoreCount=*/0,
+            /*pWaitSemaphores=*/nullptr,
+            /*pWaitDstStageMask=*/nullptr,
+            /*commandBufferCount=*/1,
+            /*pCommandBuffers=*/&commands
+        );
+
+        commands->end();
+        queue->submit({submit_info}, *fence);
     }
 };
+
+
+std::once_flag kernel_queue::backlog_once = {};
+std::mutex kernel_queue::backlog_mu = {};
+std::deque<kernel_callback_type> kernel_queue::backlog = {};
+std::atomic<std::size_t> kernel_queue::backlog_size = {0};
 
 
 hardware_function_encoder::hardware_function_encoder(
@@ -67,10 +172,10 @@ hardware_function_encoder::hardware_function_encoder(
 
 
 void
-hardware_function_encoder::initialize(const std::string& name, const metal::shared_kernel kernel)
+hardware_function_encoder::initialize(const std::string& name, const metal::shared_kernel& kernel)
 {
     _M_name = name;
-    _M_queue->encoder->setComputePipelineState(kernel->pipeline.get());
+    _M_queue->commands.bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
 }
 
 
@@ -82,14 +187,14 @@ hardware_function_encoder::encode(const void* data, std::size_t size)
 
 
 void
-hardware_function_encoder::encode(metal::shared_buffer buffer, std::size_t offset)
+hardware_function_encoder::encode(const metal::shared_buffer& buffer, std::size_t offset)
 {
     _M_queue->encoder->setBuffer(buffer->ptr, offset, _M_buffer++);
 }
 
 
 void
-hardware_function_encoder::encode_memory_barrier(metal::shared_buffer buffer)
+hardware_function_encoder::encode_memory_barrier(const metal::shared_buffer& buffer)
 {
     const MTL::Resource* resources[1] = {buffer->ptr};
     _M_queue->encoder->memoryBarrier(resources, 1);
@@ -106,42 +211,24 @@ hardware_function_encoder::on_completed(kernel_callback_type callback)
 void
 hardware_function_encoder::dispatch(dim3 grid, dim3 group)
 {
-    std::stringstream command_name_stream;
-    command_name_stream << _M_name << "<" << grid << "," << group << ">" << std::endl;
-
-    auto command_name = command_name_stream.str();
-    auto cmd_name =
-        NS::TransferPtr(NS::String::string(command_name.c_str(), NS::UTF8StringEncoding));
-    _M_queue->encoder->setLabel(cmd_name.get());
-
-    MTL::Size threads_per_grid(grid.x, grid.y, grid.z);
-    MTL::Size threads_per_group(group.x, group.y, group.z);
-    _M_queue->encoder->dispatchThreads(threads_per_grid, threads_per_group);
+    _M_queue->commands.dispatch(group.x, group.y, group.z);
 }
 
 
-kernel_thread::kernel_thread(const kernel_queue& queue, std::size_t capacity, allocator_type alloc)
+kernel_thread::kernel_thread(
+    const std::shared_ptr<kernel_queue>& queue_ptr, std::size_t capacity, allocator_type alloc
+)
 : _M_allocator(alloc),
-  _M_queue(std::make_shared<kernel_queue>(queue)),
+  _M_queue(queue_ptr),
   _M_promise(std::make_shared<promise_type>()),
   _M_future(_M_promise->get_future()),
   _M_size(0),
   _M_capacity(capacity),
   _M_committed(false)
 {
-    // After the completion of the kernel execution, release the promise and all blocks
-    // waiting for the completion of this kernel.
-    _M_queue->commands->addCompletedHandler([promise =
-                                                 _M_promise](const MTL::CommandBuffer* buffer) {
-        if (buffer->error() != nullptr) {
-            auto failure_reason = buffer->error()->localizedDescription();
-            auto exception_ptr =
-                std::make_exception_ptr(std::runtime_error(failure_reason->utf8String()));
-            promise->set_exception(exception_ptr);
-        } else {
-            promise->set_value();
-        }
-    });
+    // After the completion of the kernel execution, release the promise and
+    // all blocked threads waiting for the completion of this kernel.
+    _M_queue->on_completed([promise = _M_promise]() { promise->set_value(); });
 }
 
 
@@ -154,9 +241,17 @@ kernel_thread::on_completed(kernel_callback_type callback)
 
 kernel_thread::~kernel_thread()
 {
-    //  If thread was completed, the code below does absolutely nothing, otherwise,
-    //  on object deletion all commands are committed to the device.
+    // If thread was completed, the code below does absolutely nothing, otherwise,
+    // on object deletion all commands are committed to the device.
     make_ready_at_thread_exit();
+}
+
+
+kernel_thread
+kernel_thread::fork()
+{
+    auto queue_ptr = std::make_shared<kernel_queue>(_M_queue->partition());
+    return kernel_thread(queue_ptr, _M_capacity, _M_allocator);
 }
 
 
@@ -185,26 +280,19 @@ void
 kernel_thread::make_ready_at_thread_exit()
 {
     if (!_M_committed) {
-        auto label = std::format("moltensearch commands (size={})", _M_size);
-        auto cmd_label = NS::TransferPtr(NS::String::string(label.c_str(), NS::UTF8StringEncoding));
-
-        _M_queue->encoder->endEncoding();
-
-        _M_queue->commands->setLabel(cmd_label.get());
-        _M_queue->commands->encodeSignalEvent(_M_queue->event.get(), _M_queue->id + 1);
-        _M_queue->commands->commit();
-
+        _M_queue->commit();
         _M_committed = true;
     }
 }
 
 
 recursive_kernel_thread::recursive_kernel_thread(
-    metal::shared_device device, std::size_t thread_capacity
+    const metal::shared_device& device, std::size_t thread_capacity
 )
 : _M_allocator(hardware_memory_allocator(device)),
-  _M_queue(std::make_shared<kernel_queue>(device)),
-  _M_thread(std::make_shared<kernel_thread>(*_M_queue, thread_capacity, _M_allocator)),
+  _M_thread(std::make_shared<kernel_thread>(
+      std::make_shared<kernel_queue>(device), thread_capacity, _M_allocator
+  )),
   _M_thread_capacity(thread_capacity)
 {}
 
@@ -213,10 +301,7 @@ std::shared_ptr<kernel_thread>
 recursive_kernel_thread::get_this_thread()
 {
     if (!_M_thread->joinable()) {
-        auto queue = std::make_shared<kernel_queue>(_M_queue->partition());
-        auto thread = std::make_shared<kernel_thread>(*queue, _M_thread_capacity, _M_allocator);
-
-        _M_queue.swap(queue);
+        auto thread = std::make_shared<kernel_thread>(_M_thread->fork());
         _M_thread.swap(thread);
     }
     return _M_thread;

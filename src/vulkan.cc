@@ -65,7 +65,7 @@ make_device()
         vk::InstanceCreateInfo(vk::InstanceCreateFlags(), &application_info, 0, nullptr)
     );
 
-    device_ptr->physical_device = device_ptr->instance.enumeratePhysicalDevices().front();
+    device_ptr->physical_device = device_ptr->instance->enumeratePhysicalDevices().front();
     auto device_props = device_ptr->physical_device->getProperties();
 
     auto queue_family_props = device_ptr->physical_device->getQueueFamilyProperties();
@@ -82,11 +82,11 @@ make_device()
     }
 
     const float queue_priority = 1.0f;
-    const uint32_t = queue_family_index = std::distance(queue_family_props.begin(), prop_it);
+    device_ptr->queue_family_index = std::distance(queue_family_props.begin(), prop_it);
 
     vk::DeviceQueueCreateInfo device_queue_create_info(
         /*flags=*/vk::DeviceQueueCreateFlags(),
-        /*queueFamilyIndex=*/queue_family_index,
+        /*queueFamilyIndex=*/device_ptr->queue_family_index,
         /*numQueues=*/1,
         /*pQueuePriority=*/&queue_priority
     );
@@ -95,16 +95,36 @@ make_device()
         vk::DeviceCreateInfo(vk::DeviceCreateFlags(), device_queue_create_info)
     );
     device_ptr->cache = device_ptr->ptr->createPipelineCacheUnique(vk::PipelineCacheCreateInfo());
+    device_ptr->command_pool = device_ptr->ptr->createCommandPoolUnique(vk::CommandPoolCreateInfo{
+        vk::CommandPoolCreateFlags(),
+        device_ptr->queue_family_index,
+    });
 
     return device_ptr;
 }
 
 
 std::string
-name(const shared_device& device)
+device_name(const shared_device& device)
 {
     auto device_props = device->physical_device->getProperties();
     return device_props.deviceName;
+}
+
+
+std::size_t
+max_buffer_size(const shared_device& device)
+{
+    auto device_props = device->physical_device->getProperties();
+    return device_props.limits.maxMemoryAllocationCount;
+}
+
+
+std::size_t
+max_threads_per_threadgroup(const shared_device& device)
+{
+    auto device_props = device->physical_device->getProperties();
+    return device_props.limits.maxComputeWorkGroupInvocations;
 }
 
 
@@ -125,6 +145,7 @@ make_kernel(const shared_device& device, const std::string& name)
     }
 
     auto kernel_ptr = std::make_shared<native::kernel>();
+    kernel_ptr->name = name;
     kernel_ptr->function = device->ptr->createShaderModuleUnique(vk::ShaderModuleCreateInfo(
         vk::ShaderModuleCreateFlags(), shader_bytes.size(),
         reinterpret_cast<const uint32_t*>(shader_bytes.data())
@@ -139,19 +160,21 @@ make_kernel(const shared_device& device, const std::string& name)
     kernel_ptr->descriptors_layout = device->ptr->createDescriptorSetLayoutUnique(
         vk::DescritorSetLayoutCreateInfo(vk::DescriptorSetLayoutCreateFlags(), bindings)
     );
-    kernel_ptr->pipeline_shader_layout = device->ptr->createPipelineLayoutUnique(
-        vk::PipelineLayoutCreateInfo(vk::PipelineLayoutCreateFlags(), descriptors_layout)
-    );
+    kernel_ptr->pipeline_shader_layout =
+        device->ptr->createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo(
+            vk::PipelineLayoutCreateFlags(), kernel_ptr->descriptors_layout.get()
+        ));
 
     vk::PipelineShaderStageCreateInfo pipeline_shader_create_info(
         vk::PipelineShaderStageCreateFlags(), vk::ShaderStageFlagBits::eCompute, shader, "Main"
     );
-
     vk::ComputePipelineCreateInfo compute_pipeline_create_info(
-        vk::PipelineCreateFlags(), pipeline_shader_create_info, kernel_ptr->pipeline_shader_layout
+        vk::PipelineCreateFlags(), pipeline_shader_create_info,
+        kernel_ptr->pipeline_shader_layout.get()
     );
+
     kernel_ptr->pipeline =
-        device->ptr->createComputePipeline(device->ptr->cache, compute_pipeline_create_info);
+        device->ptr->createComputePipeline(device->ptr->cache.get(), compute_pipeline_create_info);
     if (!kernel_ptr->pipeline) {
         throw std::runtime_error(std::format(
             "vulkan: failed to create compute pipeline for shader '{}', {}", name,
@@ -160,6 +183,13 @@ make_kernel(const shared_device& device, const std::string& name)
     }
 
     return kernel_ptr
+}
+
+
+std::string
+kernel_name(const shared_kernel& kernel)
+{
+    return kernel->name;
 }
 
 

@@ -66,10 +66,12 @@ make_buffer(vk::Buffer* p, buffer::deleter_type deleter);
 
 
 struct device {
+    uint32_t queue_family_index;
     vk::UniqueHandle<vk::Instance> instance;
     vk::PhysicalDevice physical_device;
     vk::UniqueHandle<vk::Device> ptr;
     vk::UniqueHandle<vk::PipelineCache> cache;
+    vk::UniqueHandle<vk::CommandPool> command_pool;
 };
 
 
@@ -78,6 +80,7 @@ make_device();
 
 
 struct kernel {
+    std::string name;
     vk::UniqueHandle<vk::ShaderModule> function;
     vk::UniqueHandle<vk::DescriptorSetLayout> descriptors_layout;
     vk::UniqueHandle<vk::PipelineLayout> pipeline_layout;

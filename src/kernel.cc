@@ -40,7 +40,7 @@ make_kernel_grid_2d(std::size_t num_rows, std::size_t dim_size, std::size_t max_
 basic_kernel::basic_kernel(
     const native::shared_kernel& kernel, const hardware_accelerator& accelerator
 )
-: _M_name(kernel->function->name()->utf8String(), kernel->function->name()->length()),
+: _M_name(native::kernel_name(kernel)),
   _M_kernel(kernel),
   _M_accelerator(accelerator)
 {}
@@ -77,8 +77,7 @@ basic_kernel::get_native_kernel() const
 std::size_t
 basic_kernel::max_threads_per_threadgroup()
 {
-    return 0;
-    // return _M_kernel->pipeline->maxTotalThreadsPerThreadgroup();
+    return native::max_threads_per_threadgroup(_M_accelerator.get_native_device());
 }
 
 
