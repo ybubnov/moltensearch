@@ -10,6 +10,7 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 #include <moltensearch/accelerator.h>
 #include <moltensearch/allocator.h>
@@ -62,8 +63,16 @@ public:
 private:
     allocator_type _M_allocator;
     std::shared_ptr<kernel_queue> _M_queue;
+    native::shared_kernel _M_kernel;
+
     std::size_t _M_buffer;
-    std::string _M_name;
+
+    // The tensor framework allows to encode constant parameters of the shaders one
+    // by one, which means they might be residing in non-contiguous memory locations.
+    //
+    // This vector is necessary to push constants to the command buffer from a
+    // contiguous chunk of memory.
+    std::vector<char> _M_constants;
 
     /// Encode the specified raw block of memory as bytes.
     ///
@@ -100,7 +109,7 @@ public:
     hardware_function_encoder(const std::shared_ptr<kernel_queue>& queue, allocator_type alloc);
 
     void
-    initialize(const std::string& name, const native::shared_kernel& kernel);
+    begin(const native::shared_kernel& kernel);
 
     template <typename T, immutable_scalar_t<T> Scalar>
     void

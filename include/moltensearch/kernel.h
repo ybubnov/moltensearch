@@ -283,7 +283,7 @@ protected:
     void
     encode(hardware_function_encoder& encoder, std::index_sequence<Indices...>)
     {
-        encoder.initialize(_M_kernel.name(), _M_kernel.get_vulkan_kernel());
+        encoder.initialize(_M_kernel.get_native_kernel());
 
         ([&] {
             using tensor_type = std::tuple_element<Indices, arguments_type>::type;

@@ -4,7 +4,9 @@
 
 #include <atomic>
 #include <functional>
+#include <iterator>
 #include <queue>
+#include <vector>
 
 #include <moltensearch/kernel_thread.h>
 
@@ -12,6 +14,11 @@
 
 
 namespace moltensearch {
+
+
+template <typename It, typename T>
+concept forward_iterator =
+    std::forward_iterator<It> && std::same_as<std::iterator_traits<It>::value_type, T>;
 
 
 struct kernel_queue {
@@ -85,7 +92,7 @@ struct kernel_queue {
       commands(make_command_buffer(device_ptr)),
       prev_sem(nullptr),
       next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
-      fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo())),
+      fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo()))
     {
         kernel_queue::dispatch_backlog_thread();
 
@@ -137,6 +144,24 @@ struct kernel_queue {
     }
 
     void
+    begin(const native::shared_kernel& kernel)
+    {
+        commands.bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
+    }
+
+    template <forward_iterator<char> InputIt>
+    bind(const native::shared_kernel& kernel, InputIt first, InputIt last)
+    {
+        commands.pushConstants(
+            /*layout=*/kernel->pipeline_layout.get(),
+            /*stageFlags=*/vk::ShaderStageFlagBits::eCompute,
+            /*offset=*/0,
+            /*size=*/std::distance(first, last),
+            /*data=*/first
+        );
+    }
+
+    void
     commit()
     {
         // TODO: encode wait semaphore in the submission command.
@@ -166,35 +191,35 @@ hardware_function_encoder::hardware_function_encoder(
 )
 : _M_allocator(alloc),
   _M_queue(queue_ptr),
+  _M_kernel(),
   _M_buffer(0),
-  _M_name()
+  _M_constants()
 {}
 
 
 void
-hardware_function_encoder::initialize(const std::string& name, const metal::shared_kernel& kernel)
+hardware_function_encoder::initialize(const native::shared_kernel& kernel)
 {
-    _M_name = name;
-    _M_queue->commands.bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
+    _M_kernel = kernel;
 }
 
 
 void
 hardware_function_encoder::encode(const void* data, std::size_t size)
 {
-    _M_queue->encoder->setBytes(data, size, _M_buffer++);
+    std::copy_n(static_cast<char*>(data), size, std::back_inserter(_M_constants));
 }
 
 
 void
-hardware_function_encoder::encode(const metal::shared_buffer& buffer, std::size_t offset)
+hardware_function_encoder::encode(const native::shared_buffer& buffer, std::size_t offset)
 {
     _M_queue->encoder->setBuffer(buffer->ptr, offset, _M_buffer++);
 }
 
 
 void
-hardware_function_encoder::encode_memory_barrier(const metal::shared_buffer& buffer)
+hardware_function_encoder::encode_memory_barrier(const native::shared_buffer& buffer)
 {
     const MTL::Resource* resources[1] = {buffer->ptr};
     _M_queue->encoder->memoryBarrier(resources, 1);
@@ -211,7 +236,9 @@ hardware_function_encoder::on_completed(kernel_callback_type callback)
 void
 hardware_function_encoder::dispatch(dim3 grid, dim3 group)
 {
-    _M_queue->commands.dispatch(group.x, group.y, group.z);
+    _M_queue->bind(kernel, _M_constants.begin(), _M_constants.end());
+    _M_queue->dispatch(grid, group);
+    _M_constants.clear();
 }
 
 
@@ -287,7 +314,7 @@ kernel_thread::make_ready_at_thread_exit()
 
 
 recursive_kernel_thread::recursive_kernel_thread(
-    const metal::shared_device& device, std::size_t thread_capacity
+    const native::shared_device& device, std::size_t thread_capacity
 )
 : _M_allocator(hardware_memory_allocator(device)),
   _M_thread(std::make_shared<kernel_thread>(
