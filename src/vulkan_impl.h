@@ -18,11 +18,9 @@ namespace native {
 struct buffer {
     using deleter_type = std::function<void(buffer* p)>;
 
-    vk::Buffer* ptr;
-
-    buffer(vk::Buffer* p)
-    : ptr(p)
-    {}
+    vk::UniqueHandle<vk::Buffer> ptr;
+    vk::UniqueHandle<vk::PhysicalMemory> mem;
+    std::size_t size;
 };
 
 
@@ -50,19 +48,19 @@ struct buffer_deleter {
             deleter(b);
         }
 
-        b->ptr->release();
-        b->ptr = nullptr;
-        delete b;
+        // b->ptr->release();
+        // b->ptr = nullptr;
+        // delete b;
     }
 };
 
 
 shared_buffer
-make_buffer(vk::Buffer* p);
+make_buffer(std::size_t size);
 
 
-shared_buffer
-make_buffer(vk::Buffer* p, buffer::deleter_type deleter);
+// shared_buffer
+// make_buffer(std::size_t size, buffer::deleter_type deleter);
 
 
 struct device {

@@ -265,6 +265,7 @@ public:
 };
 
 
+/*
 class _HardwareNocopyAllocator {
 public:
     using container_type = hardware_memory_container<void>;
@@ -329,6 +330,7 @@ private:
 
 template <hardware_allocator_t<void> Allocator>
 nocopy_allocator(Allocator alloc, metal::shared_device device) -> nocopy_allocator<void, Allocator>;
+*/
 
 
 /// This class creates buffer resources with an offset from the specified buffer.
@@ -440,6 +442,7 @@ private:
 };
 
 
+/*
 class _HardwareResidentAllocator {
 public:
     using container_type = hardware_memory_container<void>;
@@ -568,6 +571,7 @@ private:
     Allocator _M_alloc;
     std::shared_ptr<_HardwareResidentAllocator> _M_resident_alloc;
 };
+*/
 
 
 class _HardwareMemoryAllocator {
@@ -626,6 +630,7 @@ private:
 };
 
 
+/*
 class _HardwareHeapAllocator {
 public:
     using container_type = hardware_memory_container<void>;
@@ -716,6 +721,7 @@ public:
 private:
     _HardwareHeapAllocator _M_alloc;
 };
+*/
 
 
 template <typename T> struct random_memory_allocator {
@@ -772,6 +778,7 @@ template <> struct random_memory_allocator<void> {
 };
 
 
+/*
 template <typename T> class nocopy_allocator<T, random_memory_allocator<T>> {
 private:
     using allocator_type = random_memory_allocator<T>;
@@ -817,6 +824,7 @@ public:
 template <typename T>
 nocopy_allocator(random_memory_allocator<T> alloc)
     -> nocopy_allocator<T, random_memory_allocator<T>>;
+*/
 
 
 template <typename T> struct scalar_memory_allocator {

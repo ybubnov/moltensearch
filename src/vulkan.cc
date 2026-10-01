@@ -27,25 +27,56 @@ data(const shared_buffer& buffer)
 std::size_t
 size(const shared_buffer& buffer)
 {
-    // return buffer->ptr->length();
-    return 0;
+    return buffer->size;
 }
 
 
 shared_buffer
-make_buffer(vk::Buffer* p)
+make_buffer(const shared_device& device, std::size_t size);
 {
-    auto buffer_ptr = new buffer(p);
-    return shared_buffer(buffer_ptr, buffer_deleter());
+    auto buffer = std::make_shared<native::buffer>();
+
+    buffer->size = size;
+    buffer->ptr = device->ptr->createBufferUnique(vk::BufferCreateInfo{
+        .flags = vk::BufferCreateFlags(),
+        .size = static_cast<uint32_t>(size),
+        .usage = vk::BufferUsageFlagBits::eStorageBuffer,
+        .sharingMode = vk::SharingMode::eExclusive,
+        .queueFamilyIndexCount = 1,
+        .pQueueFamilyIndices = &_M_mem->device->queue_family_index
+    });
+
+    auto memory_props = device->physical_device->getMemoryProperties();
+    uint32_t memory_type_index = memory_props.memoryTypeCount;
+    for (uint32_t i = 0; i < memory_props.memoryTypeCount; i++) {
+        const auto memory_flags = memory_props.memoryTypes[i].propertyFlags;
+
+        if ((vk::MemoryPropertyFlagBits::eHostVisible & memory_flags) &&
+            (vk::MemoryPropertyFlagBits::eHostVisible & memory_flags)) {
+            memory_type_index = i;
+            break;
+        }
+    }
+
+    if (memory_type_index >= memory_props.memoryTypeCount) {
+        throw std::runtime_error("hardware_memory_allocator: no compatible memory found");
+    }
+
+    auto memory_req = device->ptr->getBufferMemoryRequirements(buffer->ptr.get());
+    auto memory_props = vk::MemoryAllocateInfo(memory_req.size, memory_type_index);
+    buffer->mem = device->ptr->allocateMemoryUnique(memory_props);
+
+    device->ptr->bindBufferMemory(buffer->ptr.get(), buffer->mem.get(), 0);
+    return buffer;
 }
 
 
-shared_buffer
-make_buffer(vk::Buffer* p, buffer::deleter_type deleter)
-{
-    auto buffer_ptr = new buffer(p);
-    return shared_buffer(buffer_ptr, buffer_deleter(deleter));
-}
+// shared_buffer
+// make_buffer(vk::Buffer* p, buffer::deleter_type deleter)
+//{
+//     auto buffer_ptr = new buffer(p);
+//     return shared_buffer(buffer_ptr, buffer_deleter(deleter));
+// }
 
 
 shared_device

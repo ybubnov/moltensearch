@@ -56,7 +56,7 @@ public:
 private:
     using kernel_container_type = std::unordered_map<std::string, basic_kernel, _StringHash>;
 
-    metal::shared_device _M_device;
+    native::shared_device _M_device;
 
     std::shared_ptr<kernel_container_type> _M_kernels;
     std::shared_ptr<recursive_kernel_thread> _M_thread;

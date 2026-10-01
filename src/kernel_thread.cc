@@ -150,7 +150,7 @@ struct kernel_queue {
     }
 
     template <forward_iterator<char> InputIt>
-    bind(const native::shared_kernel& kernel, InputIt first, InputIt last)
+    commit(const native::shared_kernel& kernel, InputIt first, InputIt last)
     {
         commands.pushConstants(
             /*layout=*/kernel->pipeline_layout.get(),
