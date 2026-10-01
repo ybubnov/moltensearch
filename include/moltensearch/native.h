@@ -26,6 +26,9 @@ struct device;
 using shared_device = std::shared_ptr<device>;
 
 
+shared_device
+make_device();
+
 std::string
 device_name(const shared_device& device);
 

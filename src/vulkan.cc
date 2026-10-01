@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <format>
+#include <fstream>
 
 #include <vulkan/vulkan.hpp>
 
@@ -32,39 +33,36 @@ size(const shared_buffer& buffer)
 
 
 shared_buffer
-make_buffer(const shared_device& device, std::size_t size);
+make_buffer(const shared_device& device, std::size_t size)
 {
     auto buffer = std::make_shared<native::buffer>();
+    auto buffer_info = vk::BufferCreateInfo()
+                           .setFlags(vk::BufferCreateFlags())
+                           .setSize(static_cast<uint32_t>(size))
+                           .setUsage(vk::BufferUsageFlagBits::eStorageBuffer)
+                           .setSharingMode(vk::SharingMode::eExclusive)
+                           .setQueueFamilyIndexCount(1)
+                           .setPQueueFamilyIndices(&device->queue_family_index);
 
     buffer->size = size;
-    buffer->ptr = device->ptr->createBufferUnique(vk::BufferCreateInfo{
-        .flags = vk::BufferCreateFlags(),
-        .size = static_cast<uint32_t>(size),
-        .usage = vk::BufferUsageFlagBits::eStorageBuffer,
-        .sharingMode = vk::SharingMode::eExclusive,
-        .queueFamilyIndexCount = 1,
-        .pQueueFamilyIndices = &_M_mem->device->queue_family_index
+    buffer->ptr = device->ptr->createBufferUnique(buffer_info);
+
+    auto memory_props = device->physical_device.getMemoryProperties().memoryTypes;
+    auto prop_it = std::find_if(memory_props.begin(), memory_props.end(), [](const auto& prop) {
+        const auto memory_flags = prop.propertyFlags;
+        return (
+            (vk::MemoryPropertyFlagBits::eHostVisible & memory_flags) &&
+            (vk::MemoryPropertyFlagBits::eHostVisible & memory_flags)
+        );
     });
-
-    auto memory_props = device->physical_device->getMemoryProperties();
-    uint32_t memory_type_index = memory_props.memoryTypeCount;
-    for (uint32_t i = 0; i < memory_props.memoryTypeCount; i++) {
-        const auto memory_flags = memory_props.memoryTypes[i].propertyFlags;
-
-        if ((vk::MemoryPropertyFlagBits::eHostVisible & memory_flags) &&
-            (vk::MemoryPropertyFlagBits::eHostVisible & memory_flags)) {
-            memory_type_index = i;
-            break;
-        }
-    }
-
-    if (memory_type_index >= memory_props.memoryTypeCount) {
+    if (prop_it == memory_props.end()) {
         throw std::runtime_error("hardware_memory_allocator: no compatible memory found");
     }
 
-    auto memory_req = device->ptr->getBufferMemoryRequirements(buffer->ptr.get());
-    auto memory_props = vk::MemoryAllocateInfo(memory_req.size, memory_type_index);
-    buffer->mem = device->ptr->allocateMemoryUnique(memory_props);
+    auto memory_type_index = std::distance(memory_props.begin(), prop_it);
+    auto memory_request = device->ptr->getBufferMemoryRequirements(buffer->ptr.get());
+    auto memory_info = vk::MemoryAllocateInfo(memory_request.size, memory_type_index);
+    buffer->mem = device->ptr->allocateMemoryUnique(memory_info);
 
     device->ptr->bindBufferMemory(buffer->ptr.get(), buffer->mem.get(), 0);
     return buffer;
@@ -84,32 +82,31 @@ make_device()
 {
     auto device_ptr = std::make_shared<moltensearch::native::device>();
 
-    vk::ApplicationInfo application_info{
-        .pApplicationName = "moltensearch",
-        .applicationVersion = 1,
-        .pEngineName = nullptr,
-        .engineVersion = 0,
-        .apiVersion = vk::ApiVersion14
-    };
+    auto application_info = vk::ApplicationInfo()
+                                .setPApplicationName("moltensearch")
+                                .setApplicationVersion(1)
+                                .setPEngineName(nullptr)
+                                .setEngineVersion(0)
+                                .setApiVersion(vk::ApiVersion14);
 
     device_ptr->instance = vk::createInstanceUnique(
         vk::InstanceCreateInfo(vk::InstanceCreateFlags(), &application_info, 0, nullptr)
     );
 
     device_ptr->physical_device = device_ptr->instance->enumeratePhysicalDevices().front();
-    auto device_props = device_ptr->physical_device->getProperties();
+    auto physical_device_props = device_ptr->physical_device.getProperties();
 
-    auto queue_family_props = device_ptr->physical_device->getQueueFamilyProperties();
+    auto queue_family_props = device_ptr->physical_device.getQueueFamilyProperties();
     auto prop_it = std::find_if(
         queue_family_props.begin(), queue_family_props.end(),
         [](const vk::QueueFamilyProperties& prop) {
-        return prop.queueFlags & vk::QueueFamilyProperties::eCompute;
+        return prop.queueFlags & vk::QueueFlagBits::eCompute;
     }
     );
     if (prop_it == queue_family_props.end()) {
-        throw std::runtime_error(
-            std::format("vulkan: the device '{}' does not support compute", device_props.deviceName)
-        );
+        throw std::runtime_error(std::format(
+            "vulkan: the device '{}' does not support compute", physical_device_props.deviceName
+        ));
     }
 
     const float queue_priority = 1.0f;
@@ -122,9 +119,8 @@ make_device()
         /*pQueuePriority=*/&queue_priority
     );
 
-    device_ptr->ptr = device_ptr->physical_device->createDeviceUnique(
-        vk::DeviceCreateInfo(vk::DeviceCreateFlags(), device_queue_create_info)
-    );
+    auto device_props = vk::DeviceCreateInfo(vk::DeviceCreateFlags(), device_queue_create_info);
+    device_ptr->ptr = vk::SharedHandle(device_ptr->physical_device.createDevice(device_props));
     device_ptr->cache = device_ptr->ptr->createPipelineCacheUnique(vk::PipelineCacheCreateInfo());
     device_ptr->command_pool = device_ptr->ptr->createCommandPoolUnique(vk::CommandPoolCreateInfo{
         vk::CommandPoolCreateFlags(),
@@ -138,7 +134,7 @@ make_device()
 std::string
 device_name(const shared_device& device)
 {
-    auto device_props = device->physical_device->getProperties();
+    auto device_props = device->physical_device.getProperties();
     return device_props.deviceName;
 }
 
@@ -146,7 +142,7 @@ device_name(const shared_device& device)
 std::size_t
 max_buffer_size(const shared_device& device)
 {
-    auto device_props = device->physical_device->getProperties();
+    auto device_props = device->physical_device.getProperties();
     return device_props.limits.maxMemoryAllocationCount;
 }
 
@@ -154,7 +150,7 @@ max_buffer_size(const shared_device& device)
 std::size_t
 max_threads_per_threadgroup(const shared_device& device)
 {
-    auto device_props = device->physical_device->getProperties();
+    auto device_props = device->physical_device.getProperties();
     return device_props.limits.maxComputeWorkGroupInvocations;
 }
 
@@ -163,7 +159,7 @@ shared_kernel
 make_kernel(const shared_device& device, const std::string& name)
 {
     std::ifstream shader_file(std::string("build/") + name, std::ios::binary | std::ios::ate);
-    if (!shader_bytes.is_open()) {
+    if (!shader_file.is_open()) {
         throw std::runtime_error(std::format("vulkan: failed opening shader '{}'", name));
     }
 
@@ -171,7 +167,7 @@ make_kernel(const shared_device& device, const std::string& name)
     shader_file.seekg(0);
     shader_file.read(shader_bytes.data(), shader_bytes.size());
 
-    if (shader_file.gcount() != shader_size) {
+    if (shader_file.gcount() != shader_bytes.size()) {
         throw std::runtime_error(std::format("vulkan: failed reading shader '{}'", name));
     }
 
@@ -189,31 +185,32 @@ make_kernel(const shared_device& device, const std::string& name)
     };
 
     kernel_ptr->descriptors_layout = device->ptr->createDescriptorSetLayoutUnique(
-        vk::DescritorSetLayoutCreateInfo(vk::DescriptorSetLayoutCreateFlags(), bindings)
+        vk::DescriptorSetLayoutCreateInfo(vk::DescriptorSetLayoutCreateFlags(), bindings)
     );
-    kernel_ptr->pipeline_shader_layout =
+    kernel_ptr->pipeline_layout =
         device->ptr->createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo(
             vk::PipelineLayoutCreateFlags(), kernel_ptr->descriptors_layout.get()
         ));
 
     vk::PipelineShaderStageCreateInfo pipeline_shader_create_info(
-        vk::PipelineShaderStageCreateFlags(), vk::ShaderStageFlagBits::eCompute, shader, "Main"
+        vk::PipelineShaderStageCreateFlags(), vk::ShaderStageFlagBits::eCompute,
+        kernel_ptr->function.get(), "Main"
     );
     vk::ComputePipelineCreateInfo compute_pipeline_create_info(
-        vk::PipelineCreateFlags(), pipeline_shader_create_info,
-        kernel_ptr->pipeline_shader_layout.get()
+        vk::PipelineCreateFlags(), pipeline_shader_create_info, kernel_ptr->pipeline_layout.get()
     );
 
-    kernel_ptr->pipeline =
-        device->ptr->createComputePipeline(device->ptr->cache.get(), compute_pipeline_create_info);
-    if (!kernel_ptr->pipeline) {
+    auto pipeline =
+        device->ptr->createComputePipelineUnique(device->cache.get(), compute_pipeline_create_info);
+    if (pipeline.result != vk::Result::eSuccess) {
         throw std::runtime_error(std::format(
             "vulkan: failed to create compute pipeline for shader '{}', {}", name,
-            vk::to_string(pipeline)
+            vk::to_string(pipeline.result)
         ));
     }
 
-    return kernel_ptr
+    kernel_ptr->pipeline = std::move(pipeline.value);
+    return kernel_ptr;
 }
 
 

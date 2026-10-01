@@ -18,7 +18,7 @@ namespace moltensearch {
 
 template <typename It, typename T>
 concept forward_iterator =
-    std::forward_iterator<It> && std::same_as<std::iterator_traits<It>::value_type, T>;
+    std::forward_iterator<It> && std::same_as<typename std::iterator_traits<It>::value_type, T>;
 
 
 struct kernel_queue {
@@ -33,11 +33,13 @@ struct kernel_queue {
     static std::mutex backlog_mu;
     static std::atomic<std::size_t> backlog_size;
 
+    /// Registers a completion handler that GPU devices calls immediately after the GPU
+    /// finishes runnings commands in the command buffer.
     static void
-    on_completed(kernel_callback_type&& callback)
+    on_completed(kernel_callback_type callback)
     {
         std::lock_guard<std::mutex> __lock(backlog_mu);
-        backlog.push(std::move(callback));
+        backlog.push(callback);
         ++backlog_size;
         backlog_size.notify_one();
     }
@@ -77,8 +79,8 @@ struct kernel_queue {
     // Signals should outlive the kernel queue instance, therefore we keep them as
     // shared pointers: semaphores connect adjacent queues, and fence synchronizes
     // access to the GPU-backed tensors with the host process.
-    vk::SharedHandle<vk::Semaphore> prev_sem;
-    vk::SharedHandle<vk::Semaphore> next_sem;
+    native::vulkan_ptr<vk::Semaphore> prev_sem;
+    native::vulkan_ptr<vk::Semaphore> next_sem;
     vk::SharedHandle<vk::Fence> fence;
 
     /// The \ref kernel_queue constructor.
@@ -92,7 +94,7 @@ struct kernel_queue {
       commands(make_command_buffer(device_ptr)),
       prev_sem(nullptr),
       next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
-      fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo()))
+      fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()), device_ptr->ptr)
     {
         kernel_queue::dispatch_backlog_thread();
 
@@ -100,7 +102,8 @@ struct kernel_queue {
         // is set in the kernel thread only released, when the device processed the
         // command buffer and updated the fence state.
         on_completed([fence = fence, device = device]() {
-            device->ptr->waitForFences({fence}, /*waitAll=*/true, /*timeout=*/uint64_t(-1));
+            auto _ =
+                device->ptr->waitForFences(fence.get(), /*waitAll=*/true, /*timeout=*/uint64_t(-1));
         });
     }
 
@@ -114,7 +117,7 @@ struct kernel_queue {
     make_command_buffer(const native::shared_device& device)
     {
         auto command_buffers = device->ptr->allocateCommandBuffers(vk::CommandBufferAllocateInfo(
-            device->ptr->command_pool.get(), vk::CommandBufferLevel::ePrimary, 1
+            device->command_pool.get(), vk::CommandBufferLevel::ePrimary, 1
         ));
 
         auto commands = command_buffers.front();
@@ -128,36 +131,21 @@ struct kernel_queue {
         return kernel_queue(device);
     }
 
-    /// Registers a completion handler that GPU devices calls immediately after the GPU
-    /// finishes runnings commands in the command buffer.
     void
-    on_completed(kernel_callback_type callback)
-    {
-        kernel_queue::on_completed(std::move(callback));
-    }
-
-    /// \copydoc on_completed(kernel_callback_type)
-    void
-    on_completed(kernel_callback_type&& callback)
-    {
-        kernel_queue::on_completed(std::move(callback));
-    }
-
-    void
-    begin(const native::shared_kernel& kernel)
+    checkout(const native::shared_kernel& kernel)
     {
         commands.bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
     }
 
-    template <forward_iterator<char> InputIt>
-    commit(const native::shared_kernel& kernel, InputIt first, InputIt last)
+    void
+    push(const native::shared_kernel& kernel, const char* data, std::size_t size)
     {
         commands.pushConstants(
-            /*layout=*/kernel->pipeline_layout.get(),
+            /*layout=*/*kernel->pipeline_layout,
             /*stageFlags=*/vk::ShaderStageFlagBits::eCompute,
             /*offset=*/0,
-            /*size=*/std::distance(first, last),
-            /*data=*/first
+            /*size=*/size,
+            /*data=*/data
         );
     }
 
@@ -174,15 +162,15 @@ struct kernel_queue {
             /*pCommandBuffers=*/&commands
         );
 
-        commands->end();
-        queue->submit({submit_info}, *fence);
+        commands.end();
+        queue.submit({submit_info}, *fence);
     }
 };
 
 
 std::once_flag kernel_queue::backlog_once = {};
 std::mutex kernel_queue::backlog_mu = {};
-std::deque<kernel_callback_type> kernel_queue::backlog = {};
+std::queue<kernel_callback_type> kernel_queue::backlog = {};
 std::atomic<std::size_t> kernel_queue::backlog_size = {0};
 
 
@@ -207,22 +195,24 @@ hardware_function_encoder::initialize(const native::shared_kernel& kernel)
 void
 hardware_function_encoder::encode(const void* data, std::size_t size)
 {
-    std::copy_n(static_cast<char*>(data), size, std::back_inserter(_M_constants));
+    std::copy_n(static_cast<const char*>(data), size, std::back_inserter(_M_constants));
 }
 
 
 void
 hardware_function_encoder::encode(const native::shared_buffer& buffer, std::size_t offset)
 {
-    _M_queue->encoder->setBuffer(buffer->ptr, offset, _M_buffer++);
+    //_M_queue->encoder->setBuffer(buffer->ptr, offset, _M_buffer++);
+    throw std::runtime_error("encode_buffer: not implemented");
 }
 
 
 void
 hardware_function_encoder::encode_memory_barrier(const native::shared_buffer& buffer)
 {
-    const MTL::Resource* resources[1] = {buffer->ptr};
-    _M_queue->encoder->memoryBarrier(resources, 1);
+    // const MTL::Resource* resources[1] = {buffer->ptr};
+    //_M_queue->encoder->memoryBarrier(resources, 1);
+    throw std::runtime_error("encode_memory_barrier: not implemented");
 }
 
 
@@ -236,8 +226,9 @@ hardware_function_encoder::on_completed(kernel_callback_type callback)
 void
 hardware_function_encoder::dispatch(dim3 grid, dim3 group)
 {
-    _M_queue->bind(kernel, _M_constants.begin(), _M_constants.end());
-    _M_queue->dispatch(grid, group);
+    _M_queue->checkout(_M_kernel);
+    _M_queue->push(_M_kernel, _M_constants.data(), _M_constants.size());
+    _M_queue->commit(/*grid, group*/);
     _M_constants.clear();
 }
 

@@ -109,7 +109,7 @@ public:
     hardware_function_encoder(const std::shared_ptr<kernel_queue>& queue, allocator_type alloc);
 
     void
-    begin(const native::shared_kernel& kernel);
+    initialize(const native::shared_kernel& kernel);
 
     template <typename T, immutable_scalar_t<T> Scalar>
     void
@@ -187,6 +187,9 @@ concept hardware_encodable_function =
 class kernel_thread {
 public:
     using allocator_type = polymorphic_hardware_allocator<void>;
+
+    void
+    on_completed(kernel_callback_type callback);
 
 private:
     using promise_type = std::promise<void>;

@@ -5,21 +5,27 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <list>
 
 #include <vulkan/vulkan.hpp>
+#include <vulkan/vulkan_shared.hpp>
 
 
 namespace moltensearch {
 namespace native {
 
 
+template <typename VulkanType>
+using vulkan_ptr = vk::UniqueHandle<VulkanType, vk::detail::DispatchLoaderStatic>;
+
+
 struct buffer {
     using deleter_type = std::function<void(buffer* p)>;
 
-    vk::UniqueHandle<vk::Buffer> ptr;
-    vk::UniqueHandle<vk::PhysicalMemory> mem;
+    vulkan_ptr<vk::DeviceMemory> mem;
+    vulkan_ptr<vk::Buffer> ptr;
     std::size_t size;
 };
 
@@ -56,7 +62,7 @@ struct buffer_deleter {
 
 
 shared_buffer
-make_buffer(std::size_t size);
+make_buffer(const shared_device& device, std::size_t size);
 
 
 // shared_buffer
@@ -65,24 +71,37 @@ make_buffer(std::size_t size);
 
 struct device {
     uint32_t queue_family_index;
-    vk::UniqueHandle<vk::Instance> instance;
+    vulkan_ptr<vk::Instance> instance;
     vk::PhysicalDevice physical_device;
-    vk::UniqueHandle<vk::Device> ptr;
-    vk::UniqueHandle<vk::PipelineCache> cache;
-    vk::UniqueHandle<vk::CommandPool> command_pool;
+    vk::SharedHandle<vk::Device> ptr;
+    vulkan_ptr<vk::PipelineCache> cache;
+    vulkan_ptr<vk::CommandPool> command_pool;
+
+    device()
+    : queue_family_index(~0),
+      instance(),
+      physical_device(),
+      ptr(),
+      cache(),
+      command_pool()
+    {}
 };
-
-
-shared_device
-make_device();
 
 
 struct kernel {
     std::string name;
-    vk::UniqueHandle<vk::ShaderModule> function;
-    vk::UniqueHandle<vk::DescriptorSetLayout> descriptors_layout;
-    vk::UniqueHandle<vk::PipelineLayout> pipeline_layout;
-    vk::UniqueHandle<vk::ComputePipeline> pipeline;
+    vulkan_ptr<vk::ShaderModule> function;
+    vulkan_ptr<vk::DescriptorSetLayout> descriptors_layout;
+    vulkan_ptr<vk::PipelineLayout> pipeline_layout;
+    vulkan_ptr<vk::Pipeline> pipeline;
+
+    kernel()
+    : name(),
+      function(),
+      descriptors_layout(),
+      pipeline_layout(),
+      pipeline()
+    {}
 };
 
 

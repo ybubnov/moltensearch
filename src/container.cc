@@ -9,7 +9,7 @@
 #include <moltensearch/container.h>
 
 
-namespace metalchat {
+namespace moltensearch {
 
 
 std::string
@@ -232,4 +232,4 @@ basic_memfile::close()
 basic_memfile::~basic_memfile() { close(); }
 
 
-} // namespace metalchat
+} // namespace moltensearch

@@ -579,7 +579,7 @@ public:
     using container_type = hardware_memory_container<void>;
     using container_pointer = std::shared_ptr<container_type>;
 
-    _HardwareMemoryAllocator(metal::shared_device device);
+    _HardwareMemoryAllocator(const native::shared_device& device);
     _HardwareMemoryAllocator(const _HardwareMemoryAllocator&) = default;
 
     container_pointer
@@ -609,7 +609,7 @@ public:
     using container_type = hardware_memory_container<void>;
     using container_pointer = std::shared_ptr<container_type>;
 
-    hardware_memory_allocator(metal::shared_device device)
+    hardware_memory_allocator(const native::shared_device& device)
     : _M_alloc(device)
     {}
 

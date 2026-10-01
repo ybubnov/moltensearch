@@ -7,12 +7,12 @@
 #include <memory>
 #include <mutex>
 
-#include <metalchat/allocator.h>
+#include <moltensearch/allocator.h>
 
 #include "vulkan_impl.h"
 
 
-namespace metalchat {
+namespace moltensearch {
 
 
 /*
@@ -119,7 +119,7 @@ struct _HardwareMemoryAllocator::_Memory {
 };
 
 
-_HardwareMemoryAllocator::_HardwareMemoryAllocator(const metal::shared_device& device)
+_HardwareMemoryAllocator::_HardwareMemoryAllocator(const native::shared_device& device)
 : _M_mem(std::make_shared<_Memory>())
 {
     _M_mem->device = device;
@@ -129,7 +129,7 @@ _HardwareMemoryAllocator::_HardwareMemoryAllocator(const metal::shared_device& d
 _HardwareMemoryAllocator::container_pointer
 _HardwareMemoryAllocator::allocate(std::size_t size)
 {
-    auto buffer_ptr = metal::make_buffer(size);
+    auto buffer_ptr = native::make_buffer(_M_mem->device, size);
     return std::make_shared<container_type>(buffer_ptr);
 }
 
@@ -278,4 +278,4 @@ _HardwareResidentAllocator::allocate(_HardwareResidentAllocator::container_point
 */
 
 
-} // namespace metalchat
+} // namespace moltensearch
