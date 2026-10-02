@@ -27,6 +27,12 @@ struct buffer {
     vulkan_ptr<vk::DeviceMemory> mem;
     vulkan_ptr<vk::Buffer> ptr;
     std::size_t size;
+
+    buffer()
+    : mem(),
+      ptr(),
+      size(0)
+    {}
 };
 
 
@@ -71,7 +77,7 @@ make_buffer(const shared_device& device, std::size_t size);
 
 struct device {
     uint32_t queue_family_index;
-    vulkan_ptr<vk::Instance> instance;
+    vk::SharedHandle<vk::Instance> instance;
     vk::PhysicalDevice physical_device;
     vk::SharedHandle<vk::Device> ptr;
     vulkan_ptr<vk::PipelineCache> cache;

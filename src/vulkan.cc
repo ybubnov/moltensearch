@@ -89,9 +89,9 @@ make_device()
                                 .setEngineVersion(0)
                                 .setApiVersion(vk::ApiVersion14);
 
-    device_ptr->instance = vk::createInstanceUnique(
-        vk::InstanceCreateInfo(vk::InstanceCreateFlags(), &application_info, 0, nullptr)
-    );
+    auto instance_info =
+        vk::InstanceCreateInfo(vk::InstanceCreateFlags(), &application_info, 0, nullptr);
+    device_ptr->instance = vk::SharedHandle(vk::createInstance(instance_info));
 
     device_ptr->physical_device = device_ptr->instance->enumeratePhysicalDevices().front();
     auto physical_device_props = device_ptr->physical_device.getProperties();

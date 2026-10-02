@@ -205,12 +205,14 @@ private:
 
     bool _M_committed;
 
-public:
-    kernel_thread(const kernel_thread&) noexcept = default;
-
     kernel_thread(
         const std::shared_ptr<kernel_queue>& queue_ptr, std::size_t capacity, allocator_type alloc
     );
+
+public:
+    kernel_thread(kernel_thread&&) noexcept = default;
+
+    kernel_thread(const native::shared_device& device, std::size_t capacity);
 
     ~kernel_thread();
 
@@ -219,6 +221,14 @@ public:
 
     std::size_t
     size() const;
+
+    /// Increase the capacity of the \ref kernel_thread (the total number of commands that
+    /// kernel can hold in-flight) to a value that's greater or equal to `capacity`.
+    ///
+    /// If the new capacity is greater than the currently capacity, the kernel postpones
+    /// commit of commands to the kernel queue, otherwise function does nothing.
+    void
+    reserve(std::size_t capacity);
 
     std::size_t
     capacity() const;
@@ -229,6 +239,15 @@ public:
     /// open slots available to encode new functions.
     bool
     joinable() const;
+
+    allocator_type
+    get_allocator() const;
+
+    void
+    set_allocator(const std::shared_ptr<allocator_type::outer_allocator_type>& alloc);
+
+    void
+    set_allocator(allocator_type alloc);
 
     template <hardware_encodable_function F>
     std::shared_future<void>
@@ -263,32 +282,29 @@ public:
     using allocator_type = polymorphic_hardware_allocator<void>;
 
 private:
-    allocator_type _M_allocator;
-
     std::shared_ptr<kernel_thread> _M_thread;
-    std::size_t _M_thread_capacity;
 
 public:
     recursive_kernel_thread(const recursive_kernel_thread&) noexcept = default;
 
-    recursive_kernel_thread(const native::shared_device& device, std::size_t thread_capacity);
+    recursive_kernel_thread(const native::shared_device& device, std::size_t capacity);
 
     allocator_type
     get_allocator() const
     {
-        return _M_allocator;
+        return _M_thread->get_allocator();
     }
 
     void
-    set_allocator(std::shared_ptr<allocator_type::outer_allocator_type> alloc)
+    set_allocator(const std::shared_ptr<allocator_type::outer_allocator_type>& alloc)
     {
-        _M_allocator = allocator_type(alloc);
+        _M_thread->set_allocator(alloc);
     }
 
     void
     set_allocator(allocator_type alloc)
     {
-        _M_allocator = alloc;
+        _M_thread->set_allocator(alloc);
     }
 
     template <hardware_allocator_t<void> Allocator>
@@ -299,7 +315,7 @@ public:
         set_allocator(std::make_shared<allocator_type>(std::move(alloc)));
     }
 
-    std::shared_ptr<kernel_thread>
+    const std::shared_ptr<kernel_thread>&
     get_this_thread();
 };
 

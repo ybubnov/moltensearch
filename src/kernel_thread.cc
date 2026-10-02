@@ -29,34 +29,78 @@ struct kernel_queue {
     // Backlog size monotonically increases and launches only a single thread for
     // processing the registered callbacks.
     static std::queue<kernel_callback_type> backlog;
-    static std::once_flag backlog_once;
-    static std::mutex backlog_mu;
     static std::atomic<std::size_t> backlog_size;
+    static std::atomic<std::size_t> thread_size;
+
+    static std::mutex*
+    get_backlog_mutex()
+    {
+        static std::mutex* mu = new std::mutex;
+        return mu;
+    }
+
+    static std::queue<kernel_callback_type>*
+    get_backlog()
+    {
+        static auto* q = new std::queue<kernel_callback_type>;
+        return q;
+    }
 
     /// Registers a completion handler that GPU devices calls immediately after the GPU
     /// finishes runnings commands in the command buffer.
+    ///
+    /// The method notifies a single thread that waits for processing new callbacks.
     static void
     on_completed(kernel_callback_type callback)
     {
-        std::lock_guard<std::mutex> __lock(backlog_mu);
+        std::lock_guard<std::mutex> lock(*get_backlog_mutex());
+        auto& backlog = *get_backlog();
         backlog.push(callback);
         ++backlog_size;
         backlog_size.notify_one();
     }
 
+    /// Take the first element from the backlog queue and execute callback.
+    ///
+    /// If the callback is waiting for a command queue completion through `waitForFences` call,
+    /// then this method blocks, until the fence becomes ready.
+    ///
+    /// \return The number of callbacks left in the backlog.
+    static std::size_t
+    dispatch_backlog_front()
+    {
+        kernel_callback_type cb = nullptr;
+        std::size_t size = 0;
+        {
+            std::lock_guard<std::mutex> lock(*get_backlog_mutex());
+            auto& backlog = *get_backlog();
+            if (!backlog.empty()) {
+                cb = backlog.front();
+                backlog.pop();
+                size = backlog.size();
+            }
+        }
+        if (cb) {
+            cb();
+        }
+        return size;
+    }
+
+    /// Continuously processes the backlog until at least one thread is registered.
+    ///
+    /// It is expected that only a single thread is running this thread. Normally upon
+    /// a \ref kernel_queue creation, a new thread is started to process a backlog of
+    /// callbacks. But when there an active thread running, a new thread is not started.
+    ///
+    /// Also, once all \ref kernel_queue objects destroyed this loops stops.
     static void
     dispatch_backlog()
     {
         std::size_t old = 0;
-        while (true) {
+        while (thread_size.load() > 0) {
             backlog_size.wait(old);
             old = backlog_size.load();
-            std::lock_guard __lock(backlog_mu);
-
-            while (!backlog.empty()) {
-                auto& cb = backlog.front();
-                cb();
-                backlog.pop();
+            while (dispatch_backlog_front() > 0) {
             }
         }
     }
@@ -64,10 +108,17 @@ struct kernel_queue {
     static void
     dispatch_backlog_thread()
     {
-        std::call_once(backlog_once, []() {
+        ++thread_size;
+        if (thread_size == 0) {
             std::thread t(dispatch_backlog);
             t.detach();
-        });
+        };
+    }
+
+    static void
+    release_backlog_thread()
+    {
+        --thread_size;
     }
 
     // Keep the pointer to the Vulkan device, since it's used to create a command buffer
@@ -79,8 +130,8 @@ struct kernel_queue {
     // Signals should outlive the kernel queue instance, therefore we keep them as
     // shared pointers: semaphores connect adjacent queues, and fence synchronizes
     // access to the GPU-backed tensors with the host process.
-    native::vulkan_ptr<vk::Semaphore> prev_sem;
-    native::vulkan_ptr<vk::Semaphore> next_sem;
+    // native::vulkan_ptr<vk::Semaphore> prev_sem;
+    // native::vulkan_ptr<vk::Semaphore> next_sem;
     vk::SharedHandle<vk::Fence> fence;
 
     /// The \ref kernel_queue constructor.
@@ -92,8 +143,8 @@ struct kernel_queue {
     : device(device_ptr),
       queue(make_command_queue(device_ptr)),
       commands(make_command_buffer(device_ptr)),
-      prev_sem(nullptr),
-      next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
+      // prev_sem(nullptr),
+      // next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
       fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()), device_ptr->ptr)
     {
         kernel_queue::dispatch_backlog_thread();
@@ -102,10 +153,13 @@ struct kernel_queue {
         // is set in the kernel thread only released, when the device processed the
         // command buffer and updated the fence state.
         on_completed([fence = fence, device = device]() {
-            auto _ =
-                device->ptr->waitForFences(fence.get(), /*waitAll=*/true, /*timeout=*/uint64_t(-1));
+            const auto timeout = uint64_t(~0);
+            auto _ = device->ptr->waitForFences(fence.get(), /*waitAll=*/true, /*timeout=*/timeout);
         });
     }
+
+    /// The \ref kernel_queue copy constructor.
+    kernel_queue(kernel_queue&&) = default;
 
     static vk::Queue
     make_command_queue(const native::shared_device& device)
@@ -140,6 +194,9 @@ struct kernel_queue {
     void
     push(const native::shared_kernel& kernel, const char* data, std::size_t size)
     {
+        if (size == 0) {
+            return;
+        }
         commands.pushConstants(
             /*layout=*/*kernel->pipeline_layout,
             /*stageFlags=*/vk::ShaderStageFlagBits::eCompute,
@@ -150,10 +207,13 @@ struct kernel_queue {
     }
 
     void
+    dispatch(dim3 grid, dim3 group)
+    {}
+
+    void
     commit()
     {
         // TODO: encode wait semaphore in the submission command.
-
         vk::SubmitInfo submit_info(
             /*waitSemaphoreCount=*/0,
             /*pWaitSemaphores=*/nullptr,
@@ -165,13 +225,13 @@ struct kernel_queue {
         commands.end();
         queue.submit({submit_info}, *fence);
     }
+
+    ~kernel_queue() { kernel_queue::release_backlog_thread(); }
 };
 
 
-std::once_flag kernel_queue::backlog_once = {};
-std::mutex kernel_queue::backlog_mu = {};
-std::queue<kernel_callback_type> kernel_queue::backlog = {};
 std::atomic<std::size_t> kernel_queue::backlog_size = {0};
+std::atomic<std::size_t> kernel_queue::thread_size = {0};
 
 
 hardware_function_encoder::hardware_function_encoder(
@@ -228,9 +288,14 @@ hardware_function_encoder::dispatch(dim3 grid, dim3 group)
 {
     _M_queue->checkout(_M_kernel);
     _M_queue->push(_M_kernel, _M_constants.data(), _M_constants.size());
-    _M_queue->commit(/*grid, group*/);
+    _M_queue->dispatch(grid, group);
     _M_constants.clear();
 }
+
+
+kernel_thread::kernel_thread(const native::shared_device& device, std::size_t cap)
+: kernel_thread(std::make_shared<kernel_queue>(device), cap, hardware_memory_allocator(device))
+{}
 
 
 kernel_thread::kernel_thread(
@@ -280,6 +345,13 @@ kernel_thread::size() const
 }
 
 
+void
+kernel_thread::reserve(std::size_t capacity)
+{
+    _M_capacity = std::max(_M_capacity, capacity);
+}
+
+
 std::size_t
 kernel_thread::capacity() const
 {
@@ -294,10 +366,31 @@ kernel_thread::joinable() const
 }
 
 
+kernel_thread::allocator_type
+kernel_thread::get_allocator() const
+{
+    return _M_allocator;
+}
+
+
+void
+kernel_thread::set_allocator(const std::shared_ptr<allocator_type::outer_allocator_type>& alloc)
+{
+    _M_allocator = alloc;
+}
+
+
+void
+kernel_thread::set_allocator(allocator_type alloc)
+{
+    _M_allocator = alloc;
+}
+
+
 void
 kernel_thread::make_ready_at_thread_exit()
 {
-    if (!_M_committed) {
+    if (!_M_committed && _M_queue) {
         _M_queue->commit();
         _M_committed = true;
     }
@@ -305,17 +398,13 @@ kernel_thread::make_ready_at_thread_exit()
 
 
 recursive_kernel_thread::recursive_kernel_thread(
-    const native::shared_device& device, std::size_t thread_capacity
+    const native::shared_device& device, std::size_t capacity
 )
-: _M_allocator(hardware_memory_allocator(device)),
-  _M_thread(std::make_shared<kernel_thread>(
-      std::make_shared<kernel_queue>(device), thread_capacity, _M_allocator
-  )),
-  _M_thread_capacity(thread_capacity)
+: _M_thread(std::make_shared<kernel_thread>(device, capacity))
 {}
 
 
-std::shared_ptr<kernel_thread>
+const std::shared_ptr<kernel_thread>&
 recursive_kernel_thread::get_this_thread()
 {
     if (!_M_thread->joinable()) {

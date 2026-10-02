@@ -14,7 +14,6 @@ using namespace moltensearch;
 
 TEST_CASE("Create accelerator and print name", "[accelerator]")
 {
-    // hardware_accelerator gpu0("", 1);
-    auto gpu0 = native::make_device();
-    std::cout << native::device_name(gpu0) << std::endl;
+    hardware_accelerator gpu0("", 1);
+    std::cout << gpu0.name() << std::endl;
 }
