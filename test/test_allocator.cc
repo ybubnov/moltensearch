@@ -5,25 +5,23 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <moltensearch/accelerator.h>
-// #include <moltensearch/allocator.h>
-// #include <moltensearch/kernel.h>
+#include <moltensearch/allocator.h>
 
 
 using namespace moltensearch;
 
 
-/*
 TEST_CASE("Allocate hardware container", "[allocator]")
 {
-    hardware_accelerator gpu0;
-    auto alloc = hardware_memory_allocator(gpu0.get_metal_device());
+    hardware_accelerator gpu0("");
+    auto alloc = hardware_memory_allocator(gpu0.get_native_device());
 
     auto b = alloc.allocate(10);
     REQUIRE(b != nullptr);
 }
 
 
-TEST_CASE("Allocator random memory container", "[allocator]")
+TEST_CASE("Allocate random memory container", "[allocator]")
 {
     random_memory_allocator<void> alloc;
     auto container0 = alloc.allocate(3 * sizeof(std::size_t));
@@ -36,10 +34,8 @@ TEST_CASE("Allocator random memory container", "[allocator]")
     REQUIRE(container1->size() == 24);
     REQUIRE(container1->data() != nullptr);
 }
-*/
 
 
-/*
 TEST_CASE("Allocator offset", "[allocator]")
 {
     random_memory_allocator<std::size_t> alloc;
@@ -54,4 +50,3 @@ TEST_CASE("Allocator offset", "[allocator]")
         REQUIRE(container0->data()[i] == i);
     }
 }
-*/

@@ -193,6 +193,12 @@ struct basic_container {
     virtual std::size_t
     size() const = 0;
 
+    virtual void
+    mmap() const = 0;
+
+    virtual void
+    munmap() const = 0;
+
     /// Returns a type-erased pointer to the container data.
     virtual void*
     data_ptr() = 0;
@@ -482,6 +488,14 @@ public:
         return _M_size;
     }
 
+    void
+    mmap() const
+    {}
+
+    void
+    munmap() const
+    {}
+
     pointer
     data()
     {
@@ -613,6 +627,14 @@ public:
         return _M_storage.size() * sizeof(value_type);
     }
 
+    void
+    mmap() const
+    {}
+
+    void
+    munmap() const
+    {}
+
     pointer
     data() override
     {
@@ -666,6 +688,18 @@ public:
         return _M_size;
     }
 
+    void
+    mmap() const
+    {
+        native::declare_mapped(_M_storage);
+    }
+
+    void
+    munmap() const
+    {
+        native::undeclare_mapped(_M_storage);
+    }
+
     pointer
     data()
     {
@@ -695,6 +729,7 @@ public:
     void*
     storage_ptr() const
     {
+        native::declare_mapped(_M_storage);
         return static_cast<std::uint8_t*>(native::data(_M_storage)) + storage_offset();
     }
 
@@ -797,6 +832,14 @@ public:
         return sizeof(T);
     }
 
+    void
+    mmap() const
+    {}
+
+    void
+    munmap() const
+    {}
+
     pointer
     data()
     {
@@ -823,7 +866,7 @@ private:
 /// A container that keeps data within a temporary file.
 ///
 /// When users need to get read (or write) access to the file, it's mapped to the memory and
-/// remains mapped, until \ref filebuf_memory_container::park method is called.
+/// remains mapped, until \ref filebuf_memory_container::munmap method is called.
 ///
 /// \tparam T The value type.
 ///
@@ -838,7 +881,7 @@ private:
 /// auto data_ptr = container->data();
 ///
 /// // Evict from memory when not needed.
-/// container->park();
+/// container->munmap();
 /// ```
 template <typename T> struct filebuf_memory_container : public memory_container<T> {
 public:
@@ -875,14 +918,14 @@ public:
     /// Method evicts memory-mapped file from the memory. When the file is not memory-mapped
     /// method does absolutely nothing, so calling method multiple time is safe.
     void
-    park() const
+    munmap() const
     {
         _M_storage->undeclare_mapped();
     }
 
     /// Maps the file into memory if not already mapped.
     void
-    unpark() const
+    mmap() const
     {
         _M_storage->declare_mapped();
     }
@@ -1021,6 +1064,18 @@ public:
     : _M_storage(storage),
       _M_offset(offset)
     {}
+
+    void
+    mmap() const
+    {
+        _M_storage->mmap();
+    }
+
+    void
+    munmap() const
+    {
+        _M_storage->munmap();
+    }
 
     pointer
     data()

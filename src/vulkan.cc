@@ -17,11 +17,39 @@ namespace moltensearch {
 namespace native {
 
 
-void*
-data(const shared_buffer& buffer)
+void
+declare_mapped(const shared_buffer& b)
 {
-    // return buffer->ptr->contents();
-    return nullptr;
+    if (b->mapped == nullptr && b->mem) {
+        b->mapped = b->device->mapMemory(b->mem.get(), 0, b->size);
+    }
+}
+
+
+void
+undeclare_mapped(buffer* b)
+{
+    if (b->mapped != nullptr && b->mem) {
+        b->device->unmapMemory(b->mem.get());
+        b->mapped = nullptr;
+    }
+}
+
+
+void
+undeclare_mapped(const shared_buffer& buffer)
+{
+    undeclare_mapped(buffer.get());
+}
+
+
+void*
+data(const shared_buffer& b)
+{
+    if (b->mapped == nullptr) {
+        throw std::invalid_argument("vulkan: the buffer is not memory-mapped");
+    }
+    return b->mapped;
 }
 
 
@@ -35,7 +63,7 @@ size(const shared_buffer& buffer)
 shared_buffer
 make_buffer(const shared_device& device, std::size_t size)
 {
-    auto buffer = std::make_shared<native::buffer>();
+    auto buffer = std::shared_ptr<native::buffer>(new native::buffer(), buffer_deleter());
     auto buffer_info = vk::BufferCreateInfo()
                            .setFlags(vk::BufferCreateFlags())
                            .setSize(static_cast<uint32_t>(size))

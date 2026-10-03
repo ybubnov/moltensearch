@@ -12,6 +12,8 @@
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_shared.hpp>
 
+#include <moltensearch/native.h>
+
 
 namespace moltensearch {
 namespace native {
@@ -24,14 +26,18 @@ using vulkan_ptr = vk::UniqueHandle<VulkanType, vk::detail::DispatchLoaderStatic
 struct buffer {
     using deleter_type = std::function<void(buffer* p)>;
 
+    vk::SharedHandle<vk::Device> device;
     vulkan_ptr<vk::DeviceMemory> mem;
     vulkan_ptr<vk::Buffer> ptr;
     std::size_t size;
+    void* mapped;
 
     buffer()
-    : mem(),
+    : device(),
+      mem(),
       ptr(),
-      size(0)
+      size(0),
+      mapped(nullptr)
     {}
 };
 
@@ -60,9 +66,12 @@ struct buffer_deleter {
             deleter(b);
         }
 
-        // b->ptr->release();
-        // b->ptr = nullptr;
-        // delete b;
+        undeclare_mapped(b);
+        b->device = {};
+        b->mem = {};
+        b->ptr = {};
+        b->size = 0;
+        delete b;
     }
 };
 

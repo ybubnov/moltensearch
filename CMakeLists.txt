@@ -22,6 +22,8 @@ include_directories(${PROJECT_SOURCE_DIR}/include)
 
 add_subdirectory(shader)
 aux_source_directory(src project_SOURCES)
+
+enable_testing()
 add_subdirectory(test)
 
 set(project_custom_SHADERS Square.spv)
