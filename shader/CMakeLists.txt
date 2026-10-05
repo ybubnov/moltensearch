@@ -10,6 +10,8 @@ foreach(project_SHADER_SOURCE ${project_SHADER_SOURCES})
         COMMAND ${SLANG_EXECUTABLE} ${project_SHADER_SOURCE}
             -lang slang
             -profile glsl_450
+            -capability SPV_KHR_bfloat16
+            -fspv-reflect
             -fvk-use-entrypoint-name
             -target spirv
             -stage compute

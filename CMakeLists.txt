@@ -13,6 +13,8 @@ set(CMAKE_WARN_DEPRECATED OFF)
 
 find_package(VulkanHeaders CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED)
+find_package(SPIRV-Headers CONFIG REQUIRED)
+find_package(unofficial-spirv-reflect CONFIG REQUIRED)
 
 # RapidHash is a header-only library and is not available as a standalone CMake target.
 find_path(RAPIDHASH_INCLUDE_DIRS "rapidhash.h")
@@ -41,7 +43,11 @@ set_target_properties(
     SOVERSION ${project_LIBRARY_SOVERSION}
 )
 
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPIRV_REFLECT_USE_SYSTEM_SPIRV_H)
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${RAPIDHASH_INCLUDE_DIRS})
+
 target_link_libraries(${CMAKE_PROJECT_NAME}
                       Vulkan::Headers
-                      ${moltenvk_LIBRARY})
+                      ${moltenvk_LIBRARY}
+                      SPIRV-Headers::SPIRV-Headers
+                      unofficial::spirv-reflect)

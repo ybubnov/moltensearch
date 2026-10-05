@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 
+#include <spirv_reflect.h>
 #include <vulkan/vulkan.hpp>
 
 #include <moltensearch/native.h>
@@ -183,6 +184,64 @@ max_threads_per_threadgroup(const shared_device& device)
 }
 
 
+vulkan_ptr<vk::DescriptorSetLayout>
+make_descriptors_layout(const shared_device& device, const uint32_t* code, std::size_t size)
+{
+    auto shader_module_deleter = [](SpvReflectShaderModule* p) {
+        spvReflectDestroyShaderModule(p);
+        delete p;
+    };
+    std::shared_ptr<SpvReflectShaderModule> shader_module(
+        new SpvReflectShaderModule(), shader_module_deleter
+    );
+
+    auto result = spvReflectCreateShaderModule(size, code, shader_module.get());
+    if (result != SPV_REFLECT_RESULT_SUCCESS) {
+        throw std::runtime_error("spirv: failed creating shader module reflection");
+    }
+
+    uint32_t count = 0;
+    result = spvReflectEnumerateDescriptorSets(shader_module.get(), &count, nullptr);
+    if (result != SPV_REFLECT_RESULT_SUCCESS) {
+        throw std::runtime_error("spirv: failed enumerating descriptor sets");
+    }
+    if (count != 1) {
+        throw std::runtime_error(
+            std::format("spirv: only a single descriptor set is supported, got {}", count)
+        );
+    }
+
+    std::vector<SpvReflectDescriptorSet*> descriptor_sets(count);
+    result = spvReflectEnumerateDescriptorSets(shader_module.get(), &count, descriptor_sets.data());
+    if (result != SPV_REFLECT_RESULT_SUCCESS) {
+        throw std::runtime_error("spirv: failed accessing descriptor set");
+    }
+
+    auto descriptor_set = descriptor_sets.front();
+    std::vector<vk::DescriptorSetLayoutBinding> bindings(descriptor_set->binding_count);
+
+    for (std::size_t i = 0; i < bindings.size(); i++) {
+        const auto& binding_ref = *(descriptor_set->bindings[i]);
+        auto& binding = bindings[i];
+
+        uint32_t descriptor_count = 1;
+        for (std::size_t dim = 0; dim < binding_ref.array.dims_count; dim++) {
+            descriptor_count *= binding_ref.array.dims[dim];
+        }
+
+        binding.setBinding(binding_ref.binding);
+        binding.setDescriptorType(static_cast<vk::DescriptorType>(binding_ref.descriptor_type));
+        binding.setDescriptorCount(descriptor_count);
+        binding.setStageFlags(static_cast<vk::ShaderStageFlagBits>(shader_module->shader_stage));
+    }
+
+    return device->ptr->createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo(
+        /*flags=*/vk::DescriptorSetLayoutCreateFlags(),
+        /*bindings=*/bindings
+    ));
+}
+
+
 shared_kernel
 make_kernel(const shared_device& device, const std::string& name)
 {
@@ -199,22 +258,21 @@ make_kernel(const shared_device& device, const std::string& name)
         throw std::runtime_error(std::format("vulkan: failed reading shader '{}'", name));
     }
 
+    auto shader_unicode = reinterpret_cast<const uint32_t*>(shader_bytes.data());
+
     auto kernel_ptr = std::make_shared<native::kernel>();
     kernel_ptr->name = name;
     kernel_ptr->function = device->ptr->createShaderModuleUnique(vk::ShaderModuleCreateInfo(
-        vk::ShaderModuleCreateFlags(), shader_bytes.size(),
-        reinterpret_cast<const uint32_t*>(shader_bytes.data())
+        /*flags=*/vk::ShaderModuleCreateFlags(),
+        /*codeSize=*/shader_bytes.size(),
+        /*pCode=*/shader_unicode
     ));
 
-    // TODO: query descriptor layout using Slang API.
-    const std::vector<vk::DescriptorSetLayoutBinding> bindings = {
-        {0, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute},
-        {1, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute}
-    };
+    // Reflect on SPIR-V shaders code and generate descriptor set layout for the
+    // specified kernel. It's expected that shader has only a single descriptor set.
+    kernel_ptr->descriptors_layout =
+        make_descriptors_layout(device, shader_unicode, shader_bytes.size());
 
-    kernel_ptr->descriptors_layout = device->ptr->createDescriptorSetLayoutUnique(
-        vk::DescriptorSetLayoutCreateInfo(vk::DescriptorSetLayoutCreateFlags(), bindings)
-    );
     kernel_ptr->pipeline_layout =
         device->ptr->createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo(
             vk::PipelineLayoutCreateFlags(), kernel_ptr->descriptors_layout.get()

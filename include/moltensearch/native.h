@@ -57,6 +57,10 @@ struct kernel;
 using shared_kernel = std::shared_ptr<kernel>;
 
 
+shared_kernel
+make_kernel(const shared_device& device, const std::string& name);
+
+
 std::string
 kernel_name(const shared_kernel& kernel);
 

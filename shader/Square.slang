@@ -6,11 +6,15 @@
 
 [require(SPV_KHR_bfloat16)]
 
-[[vk::binding(0, 0)]] RWStructuredBuffer<int> InBuffer;
-[[vk::binding(1, 0)]] RWStructuredBuffer<int> OutBuffer;
+struct Params {
+    StructuredBuffer<int> input;
+    RWStructuredBuffer<int> output;
+};
+
+ParameterBlock<Params> params;
 
 [numthreads(1, 1, 1)]
 void Main(uint3 threadId : SV_DispatchThreadID)
 {
-	OutBuffer[threadId.x] = InBuffer[threadId.x] * InBuffer[threadId.x];
+    params.output[threadId.x] = params.input[threadId.x] * params.input[threadId.x];
 }
