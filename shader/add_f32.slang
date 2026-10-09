@@ -7,14 +7,16 @@
 [require(SPV_KHR_bfloat16)]
 
 struct Params {
-    StructuredBuffer<int> input;
-    RWStructuredBuffer<int> output;
+    RWStructuredBuffer<float32_t> output;
+    StructuredBuffer<float32_t> input1;
+    StructuredBuffer<float32_t> input2;
 };
 
 ParameterBlock<Params> params;
 
+
 [numthreads(1, 1, 1)]
 void Main(uint3 threadId : SV_DispatchThreadID)
 {
-    params.output[threadId.x] = params.input[threadId.x] * params.input[threadId.x];
+    params.output[threadId.x] = params.input1[threadId.x] + params.input2[threadId.x];
 }

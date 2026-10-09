@@ -31,6 +31,8 @@ void
 undeclare_mapped(buffer* b)
 {
     if (b->mapped != nullptr && b->mem) {
+        // TODO: flush mapped memory for non-coherent memory systems.
+        // b->device->flushMappedMemoryRanges(vk::MappedMemoryRange(b->mem.get(), 0, b->size));
         b->device->unmapMemory(b->mem.get());
         b->mapped = nullptr;
     }
@@ -65,32 +67,38 @@ shared_buffer
 make_buffer(const shared_device& device, std::size_t size)
 {
     auto buffer = std::shared_ptr<native::buffer>(new native::buffer(), buffer_deleter());
-    auto buffer_info = vk::BufferCreateInfo()
-                           .setFlags(vk::BufferCreateFlags())
-                           .setSize(static_cast<uint32_t>(size))
-                           .setUsage(vk::BufferUsageFlagBits::eStorageBuffer)
-                           .setSharingMode(vk::SharingMode::eExclusive)
-                           .setQueueFamilyIndexCount(1)
-                           .setPQueueFamilyIndices(&device->queue_family_index);
+    auto buffer_info = vk::BufferCreateInfo{
+        /*flags=*/vk::BufferCreateFlags(),
+        /*size=*/static_cast<uint32_t>(size),
+        /*usage=*/vk::BufferUsageFlagBits::eStorageBuffer,
+        /*sharingMode=*/vk::SharingMode::eExclusive,
+        /*queueFamilyIndexCount=*/1,
+        /*pQueueFamilyIndices=*/&device->queue_family_index
+    };
 
     buffer->size = size;
     buffer->ptr = device->ptr->createBufferUnique(buffer_info);
 
-    auto memory_props = device->physical_device.getMemoryProperties().memoryTypes;
-    auto prop_it = std::find_if(memory_props.begin(), memory_props.end(), [](const auto& prop) {
-        const auto memory_flags = prop.propertyFlags;
-        return (
-            (vk::MemoryPropertyFlagBits::eHostVisible & memory_flags) &&
-            (vk::MemoryPropertyFlagBits::eHostVisible & memory_flags)
-        );
-    });
-    if (prop_it == memory_props.end()) {
+    auto memory_request = device->ptr->getBufferMemoryRequirements(buffer->ptr.get());
+    auto memory_types = device->physical_device.getMemoryProperties().memoryTypes;
+
+    uint32_t memory_index;
+    auto memory_want =
+        (vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+
+    for (memory_index = 0; memory_index < memory_types.size(); memory_index++) {
+        const auto& memory_type = memory_types[memory_index];
+        const auto supported = memory_request.memoryTypeBits & (1u << memory_index);
+        const auto matching = (memory_type.propertyFlags & memory_want) == memory_want;
+        if (supported && matching) {
+            break;
+        }
+    }
+    if (memory_index == memory_types.size()) {
         throw std::runtime_error("hardware_memory_allocator: no compatible memory found");
     }
 
-    auto memory_type_index = std::distance(memory_props.begin(), prop_it);
-    auto memory_request = device->ptr->getBufferMemoryRequirements(buffer->ptr.get());
-    auto memory_info = vk::MemoryAllocateInfo(memory_request.size, memory_type_index);
+    auto memory_info = vk::MemoryAllocateInfo(memory_request.size, memory_index);
     buffer->mem = device->ptr->allocateMemoryUnique(memory_info);
 
     device->ptr->bindBufferMemory(buffer->ptr.get(), buffer->mem.get(), 0);
@@ -107,7 +115,7 @@ make_buffer(const shared_device& device, std::size_t size)
 
 
 shared_device
-make_device()
+make_device(std::size_t capacity)
 {
     auto device_ptr = std::make_shared<moltensearch::native::device>();
 
@@ -118,8 +126,14 @@ make_device()
                                 .setEngineVersion(0)
                                 .setApiVersion(vk::ApiVersion14);
 
-    auto instance_info =
-        vk::InstanceCreateInfo(vk::InstanceCreateFlags(), &application_info, 0, nullptr);
+    auto instance_info = vk::InstanceCreateInfo(
+        /*flags=*/vk::InstanceCreateFlags(),
+        /*pApplicationInfo=*/&application_info,
+        /*enabledLayerCount=*/0,
+        /*enabledLayerNames=*/nullptr,
+        /*enabledExtensionCount=*/0,
+        /*EnabledExtensionNames=*/nullptr
+    );
     device_ptr->instance = vk::SharedHandle(vk::createInstance(instance_info));
 
     device_ptr->physical_device = device_ptr->instance->enumeratePhysicalDevices().front();
@@ -151,6 +165,14 @@ make_device()
     auto device_props = vk::DeviceCreateInfo(vk::DeviceCreateFlags(), device_queue_create_info);
     device_ptr->ptr = vk::SharedHandle(device_ptr->physical_device.createDevice(device_props));
     device_ptr->cache = device_ptr->ptr->createPipelineCacheUnique(vk::PipelineCacheCreateInfo());
+
+    auto descriptor_pool_size = vk::DescriptorPoolSize(vk::DescriptorType::eStorageBuffer, 1024);
+    device_ptr->descriptor_pool =
+        device_ptr->ptr->createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo(
+            /*flags=*/vk::DescriptorPoolCreateFlags(),
+            /*maxSets=*/capacity,
+            /*poolSizes=*/descriptor_pool_size
+        ));
     device_ptr->command_pool = device_ptr->ptr->createCommandPoolUnique(vk::CommandPoolCreateInfo{
         vk::CommandPoolCreateFlags(),
         device_ptr->queue_family_index,
@@ -172,7 +194,7 @@ std::size_t
 max_buffer_size(const shared_device& device)
 {
     auto device_props = device->physical_device.getProperties();
-    return device_props.limits.maxMemoryAllocationCount;
+    return device_props.limits.maxStorageBufferRange;
 }
 
 
@@ -245,7 +267,7 @@ make_descriptors_layout(const shared_device& device, const uint32_t* code, std::
 shared_kernel
 make_kernel(const shared_device& device, const std::string& name)
 {
-    std::ifstream shader_file(std::string("build/") + name, std::ios::binary | std::ios::ate);
+    std::ifstream shader_file(std::format("build/{}.spv", name), std::ios::binary | std::ios::ate);
     if (!shader_file.is_open()) {
         throw std::runtime_error(std::format("vulkan: failed opening shader '{}'", name));
     }

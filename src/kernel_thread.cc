@@ -108,10 +108,8 @@ struct kernel_queue {
     static void
     dispatch_backlog_thread()
     {
-        ++thread_size;
-        if (thread_size == 0) {
-            std::thread t(dispatch_backlog);
-            t.detach();
+        if (thread_size.fetch_add(1) == 0) {
+            std::thread(dispatch_backlog).detach();
         };
     }
 
@@ -132,7 +130,8 @@ struct kernel_queue {
     // access to the GPU-backed tensors with the host process.
     // native::vulkan_ptr<vk::Semaphore> prev_sem;
     // native::vulkan_ptr<vk::Semaphore> next_sem;
-    vk::SharedHandle<vk::Fence> fence;
+    // vk::SharedHandle<vk::Fence> fence;
+    vk::Fence fence;
 
     /// The \ref kernel_queue constructor.
     ///
@@ -145,21 +144,21 @@ struct kernel_queue {
       commands(make_command_buffer(device_ptr)),
       // prev_sem(nullptr),
       // next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
-      fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()), device_ptr->ptr)
+      // fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()), device_ptr->ptr)
+      fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()))
     {
         kernel_queue::dispatch_backlog_thread();
-
-        // Put into the queue backlog a synchronization primitive, so that promise, that
-        // is set in the kernel thread only released, when the device processed the
-        // command buffer and updated the fence state.
-        on_completed([fence = fence, device = device]() {
-            const auto timeout = uint64_t(~0);
-            auto _ = device->ptr->waitForFences(fence.get(), /*waitAll=*/true, /*timeout=*/timeout);
-        });
     }
 
-    /// The \ref kernel_queue copy constructor.
-    kernel_queue(kernel_queue&&) = default;
+    /// The \ref kernel_queue move constructor.
+    kernel_queue(kernel_queue&& other)
+    : device(other.device),
+      queue(other.queue),
+      commands(other.commands),
+      fence(other.fence)
+    {
+        ++thread_size;
+    }
 
     static vk::Queue
     make_command_queue(const native::shared_device& device)
@@ -206,9 +205,56 @@ struct kernel_queue {
         );
     }
 
+    template <forward_iterator<native::shared_buffer> ForwardIt>
+    void
+    push(const native::shared_kernel& kernel, ForwardIt first, ForwardIt last)
+    {
+        vk::DescriptorSetAllocateInfo descriptor_alloc(
+            /*descriptorPool=*/*device->descriptor_pool,
+            /*descriptorSetCount=*/1,
+            /*pSetLayouts=*/&*kernel->descriptors_layout
+        );
+        const std::vector<vk::DescriptorSet> descriptor_sets =
+            device->ptr->allocateDescriptorSets(descriptor_alloc);
+
+        auto descriptor = descriptor_sets.front();
+        auto buffers_size = std::distance(first, last);
+        std::vector<vk::WriteDescriptorSet> rwset(buffers_size);
+        std::vector<vk::DescriptorBufferInfo> rwbufs(buffers_size);
+
+        auto it = first;
+        for (std::size_t i = 0; i < buffers_size && it != last; ++i) {
+            const auto& buffer = *it++;
+            rwbufs[i] = vk::DescriptorBufferInfo(
+                /*buffer=*/buffer->ptr.get(), /*offset=*/0, /*range=*/native::size(buffer)
+            );
+            rwset[i] = vk::WriteDescriptorSet(
+                /*dstSet=*/descriptor,
+                /*dstBinding=*/i,
+                /*dstArrayElement=*/0,
+                /*descriptorCount=*/1,
+                /*descriptorType=*/vk::DescriptorType::eStorageBuffer,
+                /*pImageInfo=*/nullptr,
+                /*pBufferInfo=*/&rwbufs.at(i)
+            );
+        }
+
+        device->ptr->updateDescriptorSets(rwset, {});
+
+        commands.bindDescriptorSets(
+            /*pipelineBindPoint=*/vk::PipelineBindPoint::eCompute,
+            /*layout=*/kernel->pipeline_layout.get(),
+            /*firstSet=*/0,
+            /*descriptorSets=*/{descriptor},
+            /*dynamicOffsets=*/{}
+        );
+    }
+
     void
     dispatch(dim3 grid, dim3 group)
-    {}
+    {
+        commands.dispatch(grid.numel(), 1, 1);
+    }
 
     void
     commit()
@@ -223,7 +269,18 @@ struct kernel_queue {
         );
 
         commands.end();
-        queue.submit({submit_info}, *fence);
+        queue.submit({submit_info}, fence);
+
+        // Put into the queue backlog a synchronization primitive, so that promise, that
+        // is set in the kernel thread only released, when the device processed the
+        // command buffer and updated the fence state.
+        on_completed([fence = fence, device = device]() {
+            auto result =
+                device->ptr->waitForFences({fence}, /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX);
+            if (result == vk::Result::eSuccess) {
+                device->ptr->resetFences(fence);
+            }
+        });
     }
 
     ~kernel_queue() { kernel_queue::release_backlog_thread(); }
@@ -240,8 +297,7 @@ hardware_function_encoder::hardware_function_encoder(
 : _M_allocator(alloc),
   _M_queue(queue_ptr),
   _M_kernel(),
-  _M_buffer(0),
-  _M_constants()
+  _M_resources()
 {}
 
 
@@ -255,24 +311,22 @@ hardware_function_encoder::initialize(const native::shared_kernel& kernel)
 void
 hardware_function_encoder::encode(const void* data, std::size_t size)
 {
-    std::copy_n(static_cast<const char*>(data), size, std::back_inserter(_M_constants));
+    auto output_it = std::back_inserter(_M_resources.constants);
+    std::copy_n(static_cast<const char*>(data), size, output_it);
 }
 
 
 void
 hardware_function_encoder::encode(const native::shared_buffer& buffer, std::size_t offset)
 {
-    //_M_queue->encoder->setBuffer(buffer->ptr, offset, _M_buffer++);
-    throw std::runtime_error("encode_buffer: not implemented");
+    _M_resources.buffers.push_back(buffer);
 }
 
 
 void
 hardware_function_encoder::encode_memory_barrier(const native::shared_buffer& buffer)
 {
-    // const MTL::Resource* resources[1] = {buffer->ptr};
-    //_M_queue->encoder->memoryBarrier(resources, 1);
-    throw std::runtime_error("encode_memory_barrier: not implemented");
+    _M_resources.barriers.push_back(buffer);
 }
 
 
@@ -283,13 +337,14 @@ hardware_function_encoder::on_completed(kernel_callback_type callback)
 }
 
 
-void
+hardware_resources
 hardware_function_encoder::dispatch(dim3 grid, dim3 group)
 {
     _M_queue->checkout(_M_kernel);
-    _M_queue->push(_M_kernel, _M_constants.data(), _M_constants.size());
+    _M_queue->push(_M_kernel, _M_resources.constants.data(), _M_resources.constants.size());
+    _M_queue->push(_M_kernel, _M_resources.buffers.begin(), _M_resources.buffers.end());
     _M_queue->dispatch(grid, group);
-    _M_constants.clear();
+    return _M_resources;
 }
 
 
@@ -305,20 +360,17 @@ kernel_thread::kernel_thread(
   _M_queue(queue_ptr),
   _M_promise(std::make_shared<promise_type>()),
   _M_future(_M_promise->get_future()),
+  _M_callbacks(),
   _M_size(0),
   _M_capacity(capacity),
   _M_committed(false)
-{
-    // After the completion of the kernel execution, release the promise and
-    // all blocked threads waiting for the completion of this kernel.
-    _M_queue->on_completed([promise = _M_promise]() { promise->set_value(); });
-}
+{}
 
 
 void
 kernel_thread::on_completed(kernel_callback_type callback)
 {
-    _M_queue->on_completed(callback);
+    _M_callbacks.push(callback);
 }
 
 
@@ -391,7 +443,20 @@ void
 kernel_thread::make_ready_at_thread_exit()
 {
     if (!_M_committed && _M_queue) {
+        // Enqueue all pending commands. This call also pushes the fence to be
+        // awaited in a separate thread. After that we could add completion callbacks,
+        // to ensure that pending cleanup happens only after commands completion.
         _M_queue->commit();
+
+        // After the completion of the kernel execution, release the promise and
+        // all blocked threads waiting for the completion of this kernel.
+        _M_queue->on_completed([promise = _M_promise]() { promise->set_value(); });
+
+        while (_M_callbacks.size() > 0) {
+            auto cb = _M_callbacks.front();
+            _M_queue->on_completed(cb);
+            _M_callbacks.pop();
+        }
         _M_committed = true;
     }
 }

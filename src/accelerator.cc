@@ -26,7 +26,7 @@ _StringHash::operator()(const void* s, std::size_t len) const noexcept
 hardware_accelerator::hardware_accelerator(
     const std::filesystem::path& path, std::size_t thread_capacity
 )
-: _M_device(native::make_device()),
+: _M_device(native::make_device(thread_capacity)),
   _M_kernels(std::make_shared<kernel_container_type>(/*bucket_size=*/128)),
   _M_thread(std::make_shared<recursive_kernel_thread>(_M_device, thread_capacity))
 {}

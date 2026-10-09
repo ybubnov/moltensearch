@@ -91,6 +91,9 @@ struct device {
     vk::SharedHandle<vk::Device> ptr;
     vulkan_ptr<vk::PipelineCache> cache;
     vulkan_ptr<vk::CommandPool> command_pool;
+    // TODO: create multiple pools per maximum number of frames and allocate them on-demand
+    // for each uncommitted queue. Once queue is committed, consider releasing a pool.
+    vulkan_ptr<vk::DescriptorPool> descriptor_pool;
 
     device()
     : queue_family_index(~0),

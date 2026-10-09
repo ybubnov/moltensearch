@@ -86,7 +86,7 @@ template <> struct type_traits<bf16> {
     static std::string
     name()
     {
-        return "bfloat";
+        return "bf16";
     }
 };
 
@@ -95,7 +95,7 @@ template <> struct type_traits<float> {
     static std::string
     name()
     {
-        return "float";
+        return "f32";
     }
 };
 
@@ -104,7 +104,7 @@ template <> struct type_traits<int32_t> {
     static std::string
     name()
     {
-        return "int32_t";
+        return "i32";
     }
 };
 
@@ -113,7 +113,7 @@ template <> struct type_traits<int8_t> {
     static std::string
     name()
     {
-        return "int8_t";
+        return "i8";
     }
 };
 

@@ -137,11 +137,15 @@ _HardwareMemoryAllocator::allocate(std::size_t size)
 _HardwareMemoryAllocator::container_pointer
 _HardwareMemoryAllocator::allocate(const void* ptr, std::size_t size)
 {
-    throw std::runtime_error("hardware_memory_allocator: not implemented");
-    // auto memory_ptr = _M_mem->device->newBuffer(ptr, size, MTL::ResourceStorageModeShared);
-    // auto buffer_ptr = metal::make_buffer(memory_ptr);
+    auto container_ptr = allocate(size);
+    container_ptr->mmap();
 
-    // return std::make_shared<container_type>(buffer_ptr);
+    const auto first = static_cast<const uint8_t*>(ptr);
+    auto output = static_cast<uint8_t*>(container_ptr->data_ptr());
+    std::copy_n(first, size, output);
+
+    container_ptr->munmap();
+    return container_ptr;
 }
 
 

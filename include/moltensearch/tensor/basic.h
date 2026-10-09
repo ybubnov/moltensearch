@@ -1213,6 +1213,11 @@ tensor(std::size_t (&&)[N], const std::shared_ptr<Container>&)
     -> tensor<typename Container::value_type, N, Container>;
 
 
+template <std::size_t N, contiguous_container Container>
+tensor(const std::span<std::size_t, N> sizes, const std::shared_ptr<Container>&)
+    -> tensor<typename Container::value_type, N, Container>;
+
+
 template <typename T> tensor(std::initializer_list<T>) -> tensor<T, 1, random_memory_container<T>>;
 
 

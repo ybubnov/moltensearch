@@ -21,7 +21,7 @@ TEST_CASE("Create accelerator and print name", "[accelerator]")
 
 TEST_CASE("Create kernel", "[accelerator]")
 {
-    auto device_ptr = native::make_device();
-    auto kernel_ptr = native::make_kernel(device_ptr, "Square.spv");
+    auto device_ptr = native::make_device(1);
+    auto kernel_ptr = native::make_kernel(device_ptr, "shader/add_f32");
     std::cout << native::kernel_name(kernel_ptr) << std::endl;
 }

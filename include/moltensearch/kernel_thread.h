@@ -10,11 +10,13 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <queue>
 #include <vector>
 
 #include <moltensearch/accelerator.h>
 #include <moltensearch/allocator.h>
 #include <moltensearch/native.h>
+#include <moltensearch/tensor/basic.h>
 #include <moltensearch/tensor/concept.h>
 
 
@@ -56,6 +58,28 @@ struct dim3 {
 };
 
 
+struct hardware_resources {
+    using container_type = hardware_memory_container<void>;
+    using container_pointer = std::shared_ptr<container_type>;
+
+    // The tensor framework allows to encode constant parameters of the shaders one
+    // by one, which means they might be residing in non-contiguous memory locations.
+    //
+    // This vector is necessary to push constants to the command buffer from a
+    // contiguous chunk of memory.
+    std::vector<char> constants;
+    std::vector<native::shared_buffer> buffers;
+    std::vector<native::shared_buffer> barriers;
+
+    /// The \hardware_resources default constructor.
+    hardware_resources()
+    : constants(),
+      buffers(),
+      barriers()
+    {}
+};
+
+
 class hardware_function_encoder {
 public:
     using allocator_type = polymorphic_hardware_allocator<void>;
@@ -64,15 +88,7 @@ private:
     allocator_type _M_allocator;
     std::shared_ptr<kernel_queue> _M_queue;
     native::shared_kernel _M_kernel;
-
-    std::size_t _M_buffer;
-
-    // The tensor framework allows to encode constant parameters of the shaders one
-    // by one, which means they might be residing in non-contiguous memory locations.
-    //
-    // This vector is necessary to push constants to the command buffer from a
-    // contiguous chunk of memory.
-    std::vector<char> _M_constants;
+    hardware_resources _M_resources;
 
     /// Encode the specified raw block of memory as bytes.
     ///
@@ -122,10 +138,11 @@ public:
     void
     encode(const Tensor& tensor)
     {
-        auto layout = tensor.layout();
-        auto container = tensor.container();
+        // auto layout = tensor.layout();
+        auto& container = tensor.container();
+        container.munmap();
 
-        encode(&layout, sizeof(layout));
+        // encode(&layout, sizeof(layout));
         encode(container.storage(), container.storage_offset());
 
         // Mark all hardware-allocated tensors of the command as memory barriers,
@@ -136,13 +153,14 @@ public:
 
     template <typename T, immutable_tensor_t<T> Tensor>
     void
-    encode(const Tensor& tensor)
+    encode(const Tensor& t)
     {
         auto alloc = rebind_allocator<T, allocator_type>(_M_allocator);
-        auto container = alloc.allocate(tensor.data_ptr(), tensor.numel());
+        auto container = alloc.allocate(t.data_ptr(), t.numel());
 
-        auto layout = tensor.layout();
-        encode(&layout, sizeof(layout));
+        // auto layout = tensor.layout();
+        // encode(&layout, sizeof(layout));
+        container->munmap();
         encode(container->storage(), container->storage_offset());
     }
 
@@ -151,28 +169,27 @@ public:
     encode(const Tensor& tensor)
     {
         auto& container = tensor.container();
-        container.unpark();
 
         // TODO: consider adding a mutex to the filebuf container, to control
-        // exclusive access to the container parking/unparking logic.
+        // exclusive access to the container memory -mapping/-unmapping logic.
         //
         // Does it even make sense to park container only on the completion? In case
         // of nocopy_allocator, it would make sense, since CPU and GPU are sharing
         // memory and instead of copying memory we could wait until it's no longer is
         // used (on operation completion) and park container.
         //
-        // on_completed([container = container]() { container.park(); });
+        // on_completed([container = container]() { container.munmap(); });
 
         auto alloc = rebind_allocator<T, allocator_type>(_M_allocator);
         auto container_ptr = alloc.allocate(tensor.data_ptr(), tensor.numel());
-        container.park();
+        container.munmap();
 
-        auto layout = tensor.layout();
-        encode(&layout, sizeof(layout));
+        // auto layout = tensor.layout();
+        // encode(&layout, sizeof(layout));
         encode(container_ptr->storage(), container_ptr->storage_offset());
     }
 
-    void
+    hardware_resources
     dispatch(dim3 grid, dim3 group);
 };
 
@@ -199,6 +216,7 @@ private:
     std::shared_ptr<kernel_queue> _M_queue;
     std::shared_ptr<promise_type> _M_promise;
     std::shared_future<void> _M_future;
+    std::queue<kernel_callback_type> _M_callbacks;
 
     std::size_t _M_size;
     std::size_t _M_capacity;
@@ -262,7 +280,8 @@ public:
             on_completed(callback.value());
         }
 
-        f.encode(hardware_function_encoder(_M_queue, _M_allocator));
+        hardware_function_encoder hw_encoder(_M_queue, _M_allocator);
+        f.encode(hw_encoder);
 
         _M_size++;
 

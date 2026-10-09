@@ -5,6 +5,7 @@ project(moltensearch
 
 set(project_LIBRARY_VERSION "1.0.0")
 set(project_LIBRARY_SOVERSION "1")
+set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.shaders")
 
 
 set(CMAKE_CXX_STANDARD 23)
@@ -28,13 +29,11 @@ aux_source_directory(src project_SOURCES)
 enable_testing()
 add_subdirectory(test)
 
-set(project_custom_SHADERS Square.spv)
-set_source_files_properties(${project_custom_SHADERS} PROPERTIES GENERATED TRUE)
+set_source_files_properties(${project_SHADER_LIBRARY} PROPERTIES GENERATED TRUE)
 
 add_library(${CMAKE_PROJECT_NAME} SHARED ${project_SOURCES})
-#add_executable(${CMAKE_PROJECT_NAME} main.cc)
-add_dependencies(${CMAKE_PROJECT_NAME} ${project_custom_SHADERS})
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${project_custom_SHADERS})
+add_dependencies(${CMAKE_PROJECT_NAME} ${project_SHADER_LIBRARY})
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${project_SHADER_LIBRARY})
 
 set_target_properties(
     ${CMAKE_PROJECT_NAME}

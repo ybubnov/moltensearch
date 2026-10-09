@@ -1,3 +1,5 @@
+set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.shaders")
+
 file(GLOB project_SHADER_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/*.slang)
 
 
@@ -16,9 +18,24 @@ foreach(project_SHADER_SOURCE ${project_SHADER_SOURCES})
             -target spirv
             -stage compute
             -entry Main
-            -o ${CMAKE_BINARY_DIR}/${project_SHADER_NAME}.spv
+            -preserve-params
+            -o ${CMAKE_CURRENT_BINARY_DIR}/${project_SHADER_NAME}.spv
         VERBATIM
     )
 
     list(APPEND project_SHADERS ${CMAKE_CURRENT_BINARY_DIR}/${project_SHADER_NAME}.spv)
 endforeach()
+
+
+add_custom_target(
+    ${project_SHADER_LIBRARY}
+    DEPENDS ${project_SHADERS}
+    COMMAND tar -c
+    -C ${CMAKE_CURRENT_BINARY_DIR}
+    -f ${CMAKE_BINARY_DIR}/${project_SHADER_LIBRARY}
+    *.spv
+)
+
+
+set_target_properties(${project_SHADER_LIBRARY} PROPERTIES PREFIX "")
+set_target_properties(${project_SHADER_LIBRARY} PROPERTIES SUFFIX ".shaders")
