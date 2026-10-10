@@ -53,7 +53,7 @@ struct kernel_queue {
     static void
     on_completed(kernel_callback_type callback)
     {
-        std::lock_guard<std::mutex> lock(*get_backlog_mutex());
+        const std::scoped_lock lock(*get_backlog_mutex());
         auto& backlog = *get_backlog();
         backlog.push(callback);
         ++backlog_size;
@@ -72,7 +72,7 @@ struct kernel_queue {
         kernel_callback_type cb = nullptr;
         std::size_t size = 0;
         {
-            std::lock_guard<std::mutex> lock(*get_backlog_mutex());
+            const std::scoped_lock lock(*get_backlog_mutex());
             auto& backlog = *get_backlog();
             if (!backlog.empty()) {
                 cb = backlog.front();
@@ -275,11 +275,11 @@ struct kernel_queue {
         // is set in the kernel thread only released, when the device processed the
         // command buffer and updated the fence state.
         on_completed([fence = fence, device = device]() {
-            auto result =
-                device->ptr->waitForFences({fence}, /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX);
-            if (result == vk::Result::eSuccess) {
-                device->ptr->resetFences(fence);
-            }
+            auto _ = device->ptr->waitForFences(
+                /*fences=*/{fence}, /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX
+            );
+            device->ptr->resetFences(fence);
+            device->ptr->destroyFence(fence);
         });
     }
 

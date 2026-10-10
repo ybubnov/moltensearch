@@ -233,7 +233,7 @@ public:
     void
     make_ready_at_thread_exit()
     {
-        std::scoped_lock lock(*_M_mu);
+        const std::scoped_lock lock(*_M_mu);
 
         if (_M_this_thread_ptr == nullptr) {
             throw std::runtime_error(

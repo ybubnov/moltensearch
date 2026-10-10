@@ -74,7 +74,7 @@ public:
     : _M_result(result),
       _M_future_mutex(std::make_shared<std::mutex>())
     {
-        const std::scoped_lock __lock(*_M_future_mutex);
+        const std::scoped_lock lock(*_M_future_mutex);
         auto task_ptr = std::make_shared<Task>(std::move(task));
 
         // Enqueue the calculations to compute the tensor, upon the completion,
@@ -103,7 +103,7 @@ public:
     : _M_result(result),
       _M_future_mutex(std::make_shared<std::mutex>())
     {
-        const std::scoped_lock __lock(*future._M_future_mutex);
+        const std::scoped_lock lock(*future._M_future_mutex);
 
         // Wait on the same future.
         _M_future = future._M_future;
@@ -243,7 +243,7 @@ public:
     void
     wait()
     {
-        const std::scoped_lock __lock(*_M_future_mutex);
+        const std::scoped_lock lock(*_M_future_mutex);
 
         if (_M_future_wait) {
             (*_M_future_wait)();
