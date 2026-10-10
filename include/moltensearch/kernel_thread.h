@@ -9,8 +9,10 @@
 #include <format>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <queue>
+#include <semaphore>
 #include <vector>
 
 #include <moltensearch/accelerator.h>
@@ -205,9 +207,6 @@ class kernel_thread {
 public:
     using allocator_type = polymorphic_hardware_allocator<void>;
 
-    void
-    on_completed(kernel_callback_type callback);
-
 private:
     using promise_type = std::promise<void>;
 
@@ -292,6 +291,9 @@ public:
     }
 
     void
+    on_completed(kernel_callback_type callback);
+
+    void
     make_ready_at_thread_exit();
 };
 
@@ -301,12 +303,23 @@ public:
     using allocator_type = polymorphic_hardware_allocator<void>;
 
 private:
+    static constexpr auto LeastMaxValue = std::numeric_limits<ptrdiff_t>::max();
+
     std::shared_ptr<kernel_thread> _M_thread;
+    std::shared_ptr<std::counting_semaphore<LeastMaxValue>> _M_sema;
+
+    void
+    start_thread();
 
 public:
     recursive_kernel_thread(const recursive_kernel_thread&) noexcept = default;
 
-    recursive_kernel_thread(const native::shared_device& device, std::size_t capacity);
+    /// Create a new \ref recursive_kernel_thread, where each thread schedules execution
+    /// of GPU kernels up to the specified capacity, allowing to keep up to the specified
+    /// frames to be in flight.
+    recursive_kernel_thread(
+        const native::shared_device& device, std::size_t max_threads, std::size_t capacity
+    );
 
     allocator_type
     get_allocator() const

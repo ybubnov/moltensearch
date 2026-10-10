@@ -72,12 +72,16 @@ public:
     /// ```
     ///
     /// \param path Specifies a location of the compiled SPIR-V shaders library.
-    ///
+    /// \param max_threads Specifies the maximum of in-flight threads.
     /// \param thread_capacity Specifies the size of the command buffer. Commands are executed
     ///     in batches of `thread_capacity` size. Kernel won't be scheduled until the buffer is
     ///     filled with the configured number of kernels, or when the execution is explicitly
     ///     triggered (usually by calling `future_tensor::get` method).
-    hardware_accelerator(const std::filesystem::path& path, std::size_t thread_capacity = 64);
+    hardware_accelerator(
+        const std::filesystem::path& path,
+        std::size_t max_threads = 4,
+        std::size_t thread_capacity = 64
+    );
 
     /// Create hardware accelerator from within a bundle.
     ///

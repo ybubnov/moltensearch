@@ -39,7 +39,7 @@ using shared_device = std::shared_ptr<device>;
 
 
 shared_device
-make_device(std::size_t capacity);
+make_device(std::size_t max_threads, std::size_t capacity);
 
 std::string
 device_name(const shared_device& device);

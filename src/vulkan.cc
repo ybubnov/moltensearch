@@ -115,16 +115,17 @@ make_buffer(const shared_device& device, std::size_t size)
 
 
 shared_device
-make_device(std::size_t capacity)
+make_device(std::size_t max_threads, std::size_t capacity)
 {
     auto device_ptr = std::make_shared<moltensearch::native::device>();
 
-    auto application_info = vk::ApplicationInfo()
-                                .setPApplicationName("moltensearch")
-                                .setApplicationVersion(1)
-                                .setPEngineName(nullptr)
-                                .setEngineVersion(0)
-                                .setApiVersion(vk::ApiVersion14);
+    auto application_info = vk::ApplicationInfo(
+        /*applicationName=*/"moltensearch",
+        /*applicationVersion=*/1,
+        /*engineName=*/nullptr,
+        /*engineVersion=*/0,
+        /*apiVersion=*/vk::ApiVersion14
+    );
 
     auto instance_info = vk::InstanceCreateInfo(
         /*flags=*/vk::InstanceCreateFlags(),
@@ -166,12 +167,20 @@ make_device(std::size_t capacity)
     device_ptr->ptr = vk::SharedHandle(device_ptr->physical_device.createDevice(device_props));
     device_ptr->cache = device_ptr->ptr->createPipelineCacheUnique(vk::PipelineCacheCreateInfo());
 
-    auto descriptor_pool_size = vk::DescriptorPoolSize(vk::DescriptorType::eStorageBuffer, 1024);
-    device_ptr->descriptor_pool =
+    // Allow to use 16 storage buffer descriptors per shader at max.
+    auto shaders_pool_size = (max_threads + 1) * capacity;
+    auto storage_pool_size = vk::DescriptorPoolSize(
+        /*type=*/vk::DescriptorType::eStorageBuffer,
+        /*descriptorCount=*/shaders_pool_size * 16
+    );
+
+    // This configuration allows to schedule max_threads (in-flight frames), each
+    // containing a
+    device_ptr->storage_pool =
         device_ptr->ptr->createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo(
             /*flags=*/vk::DescriptorPoolCreateFlags(),
-            /*maxSets=*/capacity,
-            /*poolSizes=*/descriptor_pool_size
+            /*maxSets=*/shaders_pool_size,
+            /*poolSizes=*/storage_pool_size
         ));
     device_ptr->command_pool = device_ptr->ptr->createCommandPoolUnique(vk::CommandPoolCreateInfo{
         vk::CommandPoolCreateFlags(),

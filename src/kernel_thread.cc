@@ -5,6 +5,7 @@
 #include <atomic>
 #include <functional>
 #include <iterator>
+#include <list>
 #include <queue>
 #include <vector>
 
@@ -130,8 +131,11 @@ struct kernel_queue {
     // access to the GPU-backed tensors with the host process.
     // native::vulkan_ptr<vk::Semaphore> prev_sem;
     // native::vulkan_ptr<vk::Semaphore> next_sem;
-    // vk::SharedHandle<vk::Fence> fence;
     vk::Fence fence;
+
+    // A list of descriptors that were created on scheduling of kernels, and which
+    // should be freed from the pool, once the command buffer completes the execution.
+    std::list<vk::DescriptorSet> descriptors;
 
     /// The \ref kernel_queue constructor.
     ///
@@ -144,8 +148,8 @@ struct kernel_queue {
       commands(make_command_buffer(device_ptr)),
       // prev_sem(nullptr),
       // next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
-      // fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()), device_ptr->ptr)
-      fence(device_ptr->ptr->createFence(vk::FenceCreateInfo()))
+      fence(device_ptr->ptr->createFence(vk::FenceCreateInfo())),
+      descriptors()
     {
         kernel_queue::dispatch_backlog_thread();
     }
@@ -210,14 +214,16 @@ struct kernel_queue {
     push(const native::shared_kernel& kernel, ForwardIt first, ForwardIt last)
     {
         vk::DescriptorSetAllocateInfo descriptor_alloc(
-            /*descriptorPool=*/*device->descriptor_pool,
+            /*descriptorPool=*/*device->storage_pool,
             /*descriptorSetCount=*/1,
             /*pSetLayouts=*/&*kernel->descriptors_layout
         );
         const std::vector<vk::DescriptorSet> descriptor_sets =
             device->ptr->allocateDescriptorSets(descriptor_alloc);
 
-        auto descriptor = descriptor_sets.front();
+        auto descriptor_set = descriptor_sets.front();
+        descriptors.push_back(descriptor_set);
+
         auto buffers_size = std::distance(first, last);
         std::vector<vk::WriteDescriptorSet> rwset(buffers_size);
         std::vector<vk::DescriptorBufferInfo> rwbufs(buffers_size);
@@ -229,7 +235,7 @@ struct kernel_queue {
                 /*buffer=*/buffer->ptr.get(), /*offset=*/0, /*range=*/native::size(buffer)
             );
             rwset[i] = vk::WriteDescriptorSet(
-                /*dstSet=*/descriptor,
+                /*dstSet=*/descriptor_set,
                 /*dstBinding=*/i,
                 /*dstArrayElement=*/0,
                 /*descriptorCount=*/1,
@@ -245,7 +251,7 @@ struct kernel_queue {
             /*pipelineBindPoint=*/vk::PipelineBindPoint::eCompute,
             /*layout=*/kernel->pipeline_layout.get(),
             /*firstSet=*/0,
-            /*descriptorSets=*/{descriptor},
+            /*descriptorSets=*/{descriptor_set},
             /*dynamicOffsets=*/{}
         );
     }
@@ -274,12 +280,21 @@ struct kernel_queue {
         // Put into the queue backlog a synchronization primitive, so that promise, that
         // is set in the kernel thread only released, when the device processed the
         // command buffer and updated the fence state.
-        on_completed([fence = fence, device = device]() {
+        on_completed([fence = fence, device = device, descriptors = descriptors]() {
             auto _ = device->ptr->waitForFences(
                 /*fences=*/{fence}, /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX
             );
             device->ptr->resetFences(fence);
             device->ptr->destroyFence(fence);
+
+            // TODO: free descriptors from the pool, even when queue wasn't committed?
+            for (auto& descriptor : descriptors) {
+                auto _ = device->ptr->freeDescriptorSets(
+                    /*descriptorPool=*/device->storage_pool.get(),
+                    /*descriptorSetCount=*/1,
+                    /*descriptorSets=*/&descriptor
+                );
+            }
         });
     }
 
@@ -463,10 +478,21 @@ kernel_thread::make_ready_at_thread_exit()
 
 
 recursive_kernel_thread::recursive_kernel_thread(
-    const native::shared_device& device, std::size_t capacity
+    const native::shared_device& device, std::size_t max_threads, std::size_t capacity
 )
-: _M_thread(std::make_shared<kernel_thread>(device, capacity))
-{}
+: _M_thread(std::make_shared<kernel_thread>(device, capacity)),
+  _M_sema(std::make_shared<std::counting_semaphore<LeastMaxValue>>(max_threads))
+{
+    start_thread();
+}
+
+
+void
+recursive_kernel_thread::start_thread()
+{
+    _M_sema->acquire();
+    _M_thread->on_completed([sema = _M_sema]() { sema->release(); });
+}
 
 
 const std::shared_ptr<kernel_thread>&
@@ -475,6 +501,8 @@ recursive_kernel_thread::get_this_thread()
     if (!_M_thread->joinable()) {
         auto thread = std::make_shared<kernel_thread>(_M_thread->fork());
         _M_thread.swap(thread);
+
+        start_thread();
     }
     return _M_thread;
 }
