@@ -3,6 +3,7 @@
 // SPDX-FileType: SOURCE
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
 #include <fstream>
 
@@ -87,6 +88,8 @@ make_buffer(const shared_device& device, std::size_t size)
     constexpr auto memory_want =
         (vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
 
+    // The memory request has a support flag that needs to be asserted to ensure memory
+    // support. Due to that, the search process should happen on every buffer allocation.
     for (memory_index = 0; memory_index < memory_types.size(); memory_index++) {
         const auto& memory_type = memory_types[memory_index];
         const auto supported = memory_request.memoryTypeBits & (1u << memory_index);
@@ -96,7 +99,7 @@ make_buffer(const shared_device& device, std::size_t size)
         }
     }
     if (memory_index == memory_types.size()) {
-        throw std::runtime_error("hardware_memory_allocator: no compatible memory found");
+        throw std::runtime_error("vulkan: no compatible memory found");
     }
 
     auto memory_info = vk::MemoryAllocateInfo(memory_request.size, memory_index);
@@ -265,6 +268,9 @@ make_descriptors_layout(const shared_device& device, const uint32_t* code, std::
     ));
 }
 
+struct threads_per_threadgroup {
+    uint32_t x, y, z;
+};
 
 shared_kernel
 make_kernel(const shared_device& device, const std::string& name)
@@ -297,17 +303,38 @@ make_kernel(const shared_device& device, const std::string& name)
     kernel_ptr->descriptors_layout =
         make_descriptors_layout(device, shader_unicode, shader_bytes.size());
 
+    kernel_ptr->threadgroup_layout =
+        device->ptr->createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo());
+
+    std::vector<vk::DescriptorSetLayout> layouts(
+        {kernel_ptr->threadgroup_layout.get(), kernel_ptr->descriptors_layout.get()}
+    );
     kernel_ptr->pipeline_layout =
         device->ptr->createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo(
-            vk::PipelineLayoutCreateFlags(), kernel_ptr->descriptors_layout.get()
+            /*flags=*/vk::PipelineLayoutCreateFlags(),
+            /*setLayoutCount=*/2,
+            /*setLayouts=*/layouts.data()
         ));
+
+    const threads_per_threadgroup threadgroup_size{1, 1, 1};
+    const std::vector<vk::SpecializationMapEntry> numthreads{{
+        {0, static_cast<uint32_t>(offsetof(threads_per_threadgroup, x)), sizeof(uint32_t)},
+        {1, static_cast<uint32_t>(offsetof(threads_per_threadgroup, y)), sizeof(uint32_t)},
+        {2, static_cast<uint32_t>(offsetof(threads_per_threadgroup, z)), sizeof(uint32_t)},
+    }};
+    vk::SpecializationInfo spec_info(
+        /*mapEntryCount=*/numthreads.size(),
+        /*mapEntry=*/numthreads.data(),
+        /*dataSize=*/sizeof(threadgroup_size),
+        /*data=*/&threadgroup_size
+    );
 
     vk::PipelineShaderStageCreateInfo pipeline_shader_create_info(
         /*flags=*/vk::PipelineShaderStageCreateFlags(),
         /*stage=*/vk::ShaderStageFlagBits::eCompute,
         /*module=*/kernel_ptr->function.get(),
         /*name=*/"Main",
-        /*specializationInfo=*/nullptr
+        /*specializationInfo=*/&spec_info
     );
     vk::ComputePipelineCreateInfo compute_pipeline_create_info(
         /*flags=*/vk::PipelineCreateFlags(),
@@ -315,8 +342,10 @@ make_kernel(const shared_device& device, const std::string& name)
         /*layout=*/kernel_ptr->pipeline_layout.get()
     );
 
-    auto pipeline =
-        device->ptr->createComputePipelineUnique(device->cache.get(), compute_pipeline_create_info);
+    auto pipeline = device->ptr->createComputePipelineUnique(
+        /*piplineCache=*/device->cache.get(),
+        /*createInfo=*/compute_pipeline_create_info
+    );
     if (pipeline.result != vk::Result::eSuccess) {
         throw std::runtime_error(std::format(
             "vulkan: failed to create compute pipeline for shader '{}', {}", name,

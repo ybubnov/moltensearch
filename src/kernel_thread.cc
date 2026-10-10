@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2025-2026 Yakau Bubnou
 // SPDX-FileType: SOURCE
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <iterator>
@@ -247,10 +248,13 @@ struct kernel_queue {
 
         device->ptr->updateDescriptorSets(rwset, {});
 
+        // Bind the kernel parameters to the second descriptor set (index = 1), since
+        // the first descriptor set (0) is reserved for setting up the threadgroup size
+        // of the shader during the runtime.
         commands.bindDescriptorSets(
             /*pipelineBindPoint=*/vk::PipelineBindPoint::eCompute,
             /*layout=*/kernel->pipeline_layout.get(),
-            /*firstSet=*/0,
+            /*firstSet=*/1,
             /*descriptorSets=*/{descriptor_set},
             /*dynamicOffsets=*/{}
         );
@@ -481,7 +485,7 @@ recursive_kernel_thread::recursive_kernel_thread(
     const native::shared_device& device, std::size_t max_threads, std::size_t capacity
 )
 : _M_thread(std::make_shared<kernel_thread>(device, capacity)),
-  _M_sema(std::make_shared<std::counting_semaphore<LeastMaxValue>>(max_threads))
+  _M_sema(std::make_shared<semaphore_type>(std::max(std::size_t(1), max_threads)))
 {
     start_thread();
 }

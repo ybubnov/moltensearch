@@ -107,6 +107,7 @@ struct device {
 struct kernel {
     std::string name;
     vulkan_ptr<vk::ShaderModule> function;
+    vulkan_ptr<vk::DescriptorSetLayout> threadgroup_layout;
     vulkan_ptr<vk::DescriptorSetLayout> descriptors_layout;
     vulkan_ptr<vk::PipelineLayout> pipeline_layout;
     vulkan_ptr<vk::Pipeline> pipeline;
@@ -114,6 +115,7 @@ struct kernel {
     kernel()
     : name(),
       function(),
+      threadgroup_layout(),
       descriptors_layout(),
       pipeline_layout(),
       pipeline()

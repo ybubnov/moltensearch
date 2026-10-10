@@ -304,9 +304,10 @@ public:
 
 private:
     static constexpr auto LeastMaxValue = std::numeric_limits<ptrdiff_t>::max();
+    using semaphore_type = std::counting_semaphore<LeastMaxValue>;
 
     std::shared_ptr<kernel_thread> _M_thread;
-    std::shared_ptr<std::counting_semaphore<LeastMaxValue>> _M_sema;
+    std::shared_ptr<semaphore_type> _M_sema;
 
     void
     start_thread();
