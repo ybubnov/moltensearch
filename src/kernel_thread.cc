@@ -125,7 +125,7 @@ struct kernel_queue {
     // on the queue partitioning (when the kernel thread committed a complete batch).
     native::shared_device device;
     vk::Queue queue;
-    vk::CommandBuffer commands;
+    native::vulkan_ptr<vk::CommandBuffer> commands;
 
     // Signals should outlive the kernel queue instance, therefore we keep them as
     // shared pointers: semaphores connect adjacent queues, and fence synchronizes
@@ -145,8 +145,8 @@ struct kernel_queue {
     /// are executed sequentially.
     kernel_queue(const native::shared_device& device_ptr)
     : device(device_ptr),
-      queue(make_command_queue(device_ptr)),
-      commands(make_command_buffer(device_ptr)),
+      queue(construct_command_queue(device_ptr)),
+      commands(construct_command_buffer(device_ptr)),
       // prev_sem(nullptr),
       // next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
       fence(device_ptr->ptr->createFence(vk::FenceCreateInfo())),
@@ -159,27 +159,32 @@ struct kernel_queue {
     kernel_queue(kernel_queue&& other)
     : device(other.device),
       queue(other.queue),
-      commands(other.commands),
+      commands(std::move(other.commands)),
       fence(other.fence)
     {
         ++thread_size;
     }
 
     static vk::Queue
-    make_command_queue(const native::shared_device& device)
+    construct_command_queue(const native::shared_device& device)
     {
         return device->ptr->getQueue(device->queue_family_index, 0);
     }
 
-    static vk::CommandBuffer
-    make_command_buffer(const native::shared_device& device)
+    static native::vulkan_ptr<vk::CommandBuffer>
+    construct_command_buffer(const native::shared_device& device)
     {
-        auto command_buffers = device->ptr->allocateCommandBuffers(vk::CommandBufferAllocateInfo(
-            device->command_pool.get(), vk::CommandBufferLevel::ePrimary, 1
-        ));
+        auto command_buffers =
+            device->ptr->allocateCommandBuffersUnique(vk::CommandBufferAllocateInfo(
+                /*commandPool=*/device->command_pool.get(),
+                /*level=*/vk::CommandBufferLevel::ePrimary,
+                /*commandBufferCount=*/1
+            ));
 
-        auto commands = command_buffers.front();
-        commands.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+        auto commands = std::move(command_buffers.front());
+        commands->begin(vk::CommandBufferBeginInfo(
+            /*flags=*/vk::CommandBufferUsageFlagBits::eOneTimeSubmit
+        ));
         return commands;
     }
 
@@ -192,7 +197,7 @@ struct kernel_queue {
     void
     checkout(const native::shared_kernel& kernel)
     {
-        commands.bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
+        commands->bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
     }
 
     void
@@ -201,7 +206,7 @@ struct kernel_queue {
         if (size == 0) {
             return;
         }
-        commands.pushConstants(
+        commands->pushConstants(
             /*layout=*/*kernel->pipeline_layout,
             /*stageFlags=*/vk::ShaderStageFlagBits::eCompute,
             /*offset=*/0,
@@ -251,7 +256,7 @@ struct kernel_queue {
         // Bind the kernel parameters to the second descriptor set (index = 1), since
         // the first descriptor set (0) is reserved for setting up the threadgroup size
         // of the shader during the runtime.
-        commands.bindDescriptorSets(
+        commands->bindDescriptorSets(
             /*pipelineBindPoint=*/vk::PipelineBindPoint::eCompute,
             /*layout=*/kernel->pipeline_layout.get(),
             /*firstSet=*/1,
@@ -263,7 +268,7 @@ struct kernel_queue {
     void
     dispatch(dim3 grid, dim3 group)
     {
-        commands.dispatch(grid.numel(), 1, 1);
+        commands->dispatch(grid.numel(), 1, 1);
     }
 
     void
@@ -275,10 +280,10 @@ struct kernel_queue {
             /*pWaitSemaphores=*/nullptr,
             /*pWaitDstStageMask=*/nullptr,
             /*commandBufferCount=*/1,
-            /*pCommandBuffers=*/&commands
+            /*pCommandBuffers=*/&commands.get()
         );
 
-        commands.end();
+        commands->end();
         queue.submit({submit_info}, fence);
 
         // Put into the queue backlog a synchronization primitive, so that promise, that
