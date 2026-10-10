@@ -22,7 +22,7 @@ void
 declare_mapped(const shared_buffer& b)
 {
     if (b->mapped == nullptr && b->mem) {
-        b->mapped = b->device->mapMemory(b->mem.get(), 0, b->size);
+        b->mapped = b->device->ptr->mapMemory(b->mem.get(), 0, b->size);
     }
 }
 
@@ -33,7 +33,7 @@ undeclare_mapped(buffer* b)
     if (b->mapped != nullptr && b->mem) {
         // TODO: flush mapped memory for non-coherent memory systems.
         // b->device->flushMappedMemoryRanges(vk::MappedMemoryRange(b->mem.get(), 0, b->size));
-        b->device->unmapMemory(b->mem.get());
+        b->device->ptr->unmapMemory(b->mem.get());
         b->mapped = nullptr;
     }
 }
@@ -77,13 +77,14 @@ make_buffer(const shared_device& device, std::size_t size)
     };
 
     buffer->size = size;
+    buffer->device = device;
     buffer->ptr = device->ptr->createBufferUnique(buffer_info);
 
     auto memory_request = device->ptr->getBufferMemoryRequirements(buffer->ptr.get());
     auto memory_types = device->physical_device.getMemoryProperties().memoryTypes;
 
     uint32_t memory_index;
-    auto memory_want =
+    constexpr auto memory_want =
         (vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
 
     for (memory_index = 0; memory_index < memory_types.size(); memory_index++) {
@@ -104,14 +105,6 @@ make_buffer(const shared_device& device, std::size_t size)
     device->ptr->bindBufferMemory(buffer->ptr.get(), buffer->mem.get(), 0);
     return buffer;
 }
-
-
-// shared_buffer
-// make_buffer(vk::Buffer* p, buffer::deleter_type deleter)
-//{
-//     auto buffer_ptr = new buffer(p);
-//     return shared_buffer(buffer_ptr, buffer_deleter(deleter));
-// }
 
 
 shared_device
@@ -135,7 +128,7 @@ make_device(std::size_t max_threads, std::size_t capacity)
         /*enabledExtensionCount=*/0,
         /*EnabledExtensionNames=*/nullptr
     );
-    device_ptr->instance = vk::SharedHandle(vk::createInstance(instance_info));
+    device_ptr->instance = vk::createInstanceUnique(instance_info);
 
     device_ptr->physical_device = device_ptr->instance->enumeratePhysicalDevices().front();
     auto physical_device_props = device_ptr->physical_device.getProperties();
@@ -310,11 +303,16 @@ make_kernel(const shared_device& device, const std::string& name)
         ));
 
     vk::PipelineShaderStageCreateInfo pipeline_shader_create_info(
-        vk::PipelineShaderStageCreateFlags(), vk::ShaderStageFlagBits::eCompute,
-        kernel_ptr->function.get(), "Main"
+        /*flags=*/vk::PipelineShaderStageCreateFlags(),
+        /*stage=*/vk::ShaderStageFlagBits::eCompute,
+        /*module=*/kernel_ptr->function.get(),
+        /*name=*/"Main",
+        /*specializationInfo=*/nullptr
     );
     vk::ComputePipelineCreateInfo compute_pipeline_create_info(
-        vk::PipelineCreateFlags(), pipeline_shader_create_info, kernel_ptr->pipeline_layout.get()
+        /*flags=*/vk::PipelineCreateFlags(),
+        /*stage=*/pipeline_shader_create_info,
+        /*layout=*/kernel_ptr->pipeline_layout.get()
     );
 
     auto pipeline =

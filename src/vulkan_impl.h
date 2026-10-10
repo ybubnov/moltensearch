@@ -26,7 +26,7 @@ using vulkan_ptr = vk::UniqueHandle<VulkanType, vk::detail::DispatchLoaderStatic
 struct buffer {
     using deleter_type = std::function<void(buffer* p)>;
 
-    vk::SharedHandle<vk::Device> device;
+    shared_device device;
     vulkan_ptr<vk::DeviceMemory> mem;
     vulkan_ptr<vk::Buffer> ptr;
     std::size_t size;
@@ -86,7 +86,7 @@ make_buffer(const shared_device& device, std::size_t size);
 
 struct device {
     uint32_t queue_family_index;
-    vk::SharedHandle<vk::Instance> instance;
+    vulkan_ptr<vk::Instance> instance;
     vk::PhysicalDevice physical_device;
     vk::SharedHandle<vk::Device> ptr;
     vulkan_ptr<vk::PipelineCache> cache;
