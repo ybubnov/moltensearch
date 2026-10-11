@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <limits>
@@ -14,6 +15,12 @@
 #include <queue>
 #include <semaphore>
 #include <vector>
+
+// Apple-clang compiler does not ship move-only-function, therefore import
+// a third-party drop-in replacement instead.
+#if not defined(__cpp_lib_move_only_function)
+#include <function2/function2.hpp>
+#endif
 
 #include <moltensearch/accelerator.h>
 #include <moltensearch/allocator.h>
@@ -26,7 +33,12 @@ namespace moltensearch {
 
 
 struct kernel_queue;
+
+#if defined(__cpp_lib_move_only_function)
 using kernel_callback_type = std::function<void()>;
+#else
+using kernel_callback_type = fu2::unique_function<void()>;
+#endif
 
 
 /// The type that is used to specify dimension of the GPU compute grid (thread group). When
@@ -121,7 +133,7 @@ private:
     encode_memory_barrier(const native::shared_buffer& buffer);
 
     void
-    on_completed(kernel_callback_type callback);
+    on_completed(kernel_callback_type&& callback);
 
 public:
     hardware_function_encoder(const std::shared_ptr<kernel_queue>& queue, allocator_type alloc);
@@ -276,7 +288,7 @@ public:
             );
         }
         if (callback.has_value()) {
-            on_completed(callback.value());
+            on_completed(std::move(callback.value()));
         }
 
         hardware_function_encoder hw_encoder(_M_queue, _M_allocator);
@@ -291,7 +303,7 @@ public:
     }
 
     void
-    on_completed(kernel_callback_type callback);
+    on_completed(kernel_callback_type&& callback);
 
     void
     make_ready_at_thread_exit();

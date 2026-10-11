@@ -9,13 +9,20 @@ set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.shaders")
 
 
 set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_WARN_DEPRECATED OFF)
+
+include(CheckCXXSymbolExists)
+check_cxx_symbol_exists(__cpp_lib_move_only_function functional project_SUPPORTS_MOVE_ONLY_FUNCTION)
 
 find_package(VulkanHeaders CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED)
 find_package(SPIRV-Headers CONFIG REQUIRED)
 find_package(unofficial-spirv-reflect CONFIG REQUIRED)
+if (NOT project_SUPPORTS_MOVE_ONLY_FUNCTION)
+    find_package(function2 CONFIG REQUIRED)
+endif()
 
 # RapidHash is a header-only library and is not available as a standalone CMake target.
 find_path(RAPIDHASH_INCLUDE_DIRS "rapidhash.h")
@@ -45,8 +52,11 @@ set_target_properties(
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPIRV_REFLECT_USE_SYSTEM_SPIRV_H)
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${RAPIDHASH_INCLUDE_DIRS})
 
-target_link_libraries(${CMAKE_PROJECT_NAME}
-                      Vulkan::Headers
-                      ${moltenvk_LIBRARY}
-                      SPIRV-Headers::SPIRV-Headers
-                      unofficial::spirv-reflect)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Vulkan::Headers)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${moltenvk_LIBRARY})
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE SPIRV-Headers::SPIRV-Headers)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE unofficial::spirv-reflect)
+
+if (NOT project_SUPPORTS_MOVE_ONLY_FUNCTION)
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE function2::function2)
+endif()

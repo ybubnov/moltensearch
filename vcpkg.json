@@ -9,6 +9,7 @@
     "shader-slang",
     "spirv-headers",
     "spirv-reflect",
-    "vulkan-headers"
+    "vulkan-headers",
+    "function2"
   ]
 }

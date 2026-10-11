@@ -53,11 +53,11 @@ struct kernel_queue {
     ///
     /// The method notifies a single thread that waits for processing new callbacks.
     static void
-    on_completed(kernel_callback_type callback)
+    on_completed(kernel_callback_type&& callback)
     {
         const std::scoped_lock lock(*get_backlog_mutex());
         auto& backlog = *get_backlog();
-        backlog.push(callback);
+        backlog.push(std::move(callback));
         ++backlog_size;
         backlog_size.notify_one();
     }
@@ -68,7 +68,7 @@ struct kernel_queue {
     /// then this method blocks, until the fence becomes ready.
     ///
     /// \return The number of callbacks left in the backlog.
-    static std::size_t
+    [[nodiscard]] static std::size_t
     dispatch_backlog_front()
     {
         kernel_callback_type cb = nullptr;
@@ -77,7 +77,7 @@ struct kernel_queue {
             const std::scoped_lock lock(*get_backlog_mutex());
             auto& backlog = *get_backlog();
             if (!backlog.empty()) {
-                cb = backlog.front();
+                cb = std::move(backlog.front());
                 backlog.pop();
                 size = backlog.size();
             }
@@ -132,7 +132,7 @@ struct kernel_queue {
     // access to the GPU-backed tensors with the host process.
     // native::vulkan_ptr<vk::Semaphore> prev_sem;
     // native::vulkan_ptr<vk::Semaphore> next_sem;
-    vk::Fence fence;
+    native::vulkan_ptr<vk::Fence> fence;
 
     // A list of descriptors that were created on scheduling of kernels, and which
     // should be freed from the pool, once the command buffer completes the execution.
@@ -149,7 +149,7 @@ struct kernel_queue {
       commands(construct_command_buffer(device_ptr)),
       // prev_sem(nullptr),
       // next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
-      fence(device_ptr->ptr->createFence(vk::FenceCreateInfo())),
+      fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo())),
       descriptors()
     {
         kernel_queue::dispatch_backlog_thread();
@@ -160,7 +160,7 @@ struct kernel_queue {
     : device(other.device),
       queue(other.queue),
       commands(std::move(other.commands)),
-      fence(other.fence)
+      fence(std::move(other.fence))
     {
         ++thread_size;
     }
@@ -284,17 +284,18 @@ struct kernel_queue {
         );
 
         commands->end();
-        queue.submit({submit_info}, fence);
+        queue.submit({submit_info}, fence.get());
 
         // Put into the queue backlog a synchronization primitive, so that promise, that
         // is set in the kernel thread only released, when the device processed the
         // command buffer and updated the fence state.
-        on_completed([fence = fence, device = device, descriptors = descriptors]() {
+        on_completed([fence = std::move(fence), device = device, descriptors = descriptors]() {
             auto _ = device->ptr->waitForFences(
-                /*fences=*/{fence}, /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX
+                /*fenceCount=*/1,
+                /*fences=*/&fence.get(),
+                /*waitAll=*/VK_TRUE,
+                /*timeout=*/UINT64_MAX
             );
-            device->ptr->resetFences(fence);
-            device->ptr->destroyFence(fence);
 
             // TODO: free descriptors from the pool, even when queue wasn't committed?
             for (auto& descriptor : descriptors) {
@@ -305,6 +306,8 @@ struct kernel_queue {
                 );
             }
         });
+
+        fence = {};
     }
 
     ~kernel_queue() { kernel_queue::release_backlog_thread(); }
@@ -355,9 +358,9 @@ hardware_function_encoder::encode_memory_barrier(const native::shared_buffer& bu
 
 
 void
-hardware_function_encoder::on_completed(kernel_callback_type callback)
+hardware_function_encoder::on_completed(kernel_callback_type&& callback)
 {
-    _M_queue->on_completed(callback);
+    _M_queue->on_completed(std::move(callback));
 }
 
 
@@ -392,9 +395,9 @@ kernel_thread::kernel_thread(
 
 
 void
-kernel_thread::on_completed(kernel_callback_type callback)
+kernel_thread::on_completed(kernel_callback_type&& callback)
 {
-    _M_callbacks.push(callback);
+    _M_callbacks.push(std::move(callback));
 }
 
 
@@ -477,8 +480,7 @@ kernel_thread::make_ready_at_thread_exit()
         _M_queue->on_completed([promise = _M_promise]() { promise->set_value(); });
 
         while (_M_callbacks.size() > 0) {
-            auto cb = _M_callbacks.front();
-            _M_queue->on_completed(cb);
+            _M_queue->on_completed(std::move(_M_callbacks.front()));
             _M_callbacks.pop();
         }
         _M_committed = true;
