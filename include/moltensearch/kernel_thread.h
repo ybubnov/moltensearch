@@ -35,7 +35,7 @@ namespace moltensearch {
 struct kernel_queue;
 
 #if defined(__cpp_lib_move_only_function)
-using kernel_callback_type = std::function<void()>;
+using kernel_callback_type = std::move_only_function<void()>;
 #else
 using kernel_callback_type = fu2::unique_function<void()>;
 #endif
