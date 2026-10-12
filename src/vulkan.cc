@@ -268,10 +268,6 @@ make_descriptors_layout(const shared_device& device, const uint32_t* code, std::
     ));
 }
 
-struct threads_per_threadgroup {
-    uint32_t x, y, z;
-};
-
 shared_kernel
 make_kernel(const shared_device& device, const std::string& name)
 {
@@ -316,11 +312,23 @@ make_kernel(const shared_device& device, const std::string& name)
             /*setLayouts=*/layouts.data()
         ));
 
-    const threads_per_threadgroup threadgroup_size{1, 1, 1};
+    return kernel_ptr;
+}
+
+
+vk::SharedHandle<vk::Pipeline>
+make_pipeline(
+    const shared_device& device, const shared_kernel& kernel, const uint3& threadgroup_size
+)
+{
+    if (auto it = kernel->pipelines.find(threadgroup_size); it != kernel->pipelines.end()) {
+        return it->second;
+    }
+
     const std::vector<vk::SpecializationMapEntry> numthreads{{
-        {0, static_cast<uint32_t>(offsetof(threads_per_threadgroup, x)), sizeof(uint32_t)},
-        {1, static_cast<uint32_t>(offsetof(threads_per_threadgroup, y)), sizeof(uint32_t)},
-        {2, static_cast<uint32_t>(offsetof(threads_per_threadgroup, z)), sizeof(uint32_t)},
+        {0, static_cast<uint32_t>(offsetof(uint3, x)), sizeof(uint32_t)},
+        {1, static_cast<uint32_t>(offsetof(uint3, y)), sizeof(uint32_t)},
+        {2, static_cast<uint32_t>(offsetof(uint3, z)), sizeof(uint32_t)},
     }};
     vk::SpecializationInfo spec_info(
         /*mapEntryCount=*/numthreads.size(),
@@ -332,29 +340,30 @@ make_kernel(const shared_device& device, const std::string& name)
     vk::PipelineShaderStageCreateInfo pipeline_shader_create_info(
         /*flags=*/vk::PipelineShaderStageCreateFlags(),
         /*stage=*/vk::ShaderStageFlagBits::eCompute,
-        /*module=*/kernel_ptr->function.get(),
+        /*module=*/kernel->function.get(),
         /*name=*/"Main",
         /*specializationInfo=*/&spec_info
     );
     vk::ComputePipelineCreateInfo compute_pipeline_create_info(
         /*flags=*/vk::PipelineCreateFlags(),
         /*stage=*/pipeline_shader_create_info,
-        /*layout=*/kernel_ptr->pipeline_layout.get()
+        /*layout=*/kernel->pipeline_layout.get()
     );
 
-    auto pipeline = device->ptr->createComputePipelineUnique(
+    auto pipeline = device->ptr->createComputePipeline(
         /*piplineCache=*/device->cache.get(),
         /*createInfo=*/compute_pipeline_create_info
     );
     if (pipeline.result != vk::Result::eSuccess) {
         throw std::runtime_error(std::format(
-            "vulkan: failed to create compute pipeline for shader '{}', {}", name,
+            "vulkan: failed to create compute pipeline for shader '{}', {}", kernel->name,
             vk::to_string(pipeline.result)
         ));
     }
 
-    kernel_ptr->pipeline = std::move(pipeline.value);
-    return kernel_ptr;
+    vk::SharedHandle<vk::Pipeline> pipeline_ptr(pipeline.value, device->ptr);
+    kernel->pipelines.insert_or_assign(threadgroup_size, pipeline_ptr);
+    return pipeline_ptr;
 }
 
 

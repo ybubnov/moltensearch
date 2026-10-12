@@ -4,12 +4,26 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 
 
 namespace moltensearch {
 namespace native {
+
+
+/// The thread execution width of a threadgroup.
+struct uint3 {
+    uint32_t x, y, z;
+};
+
+
+constexpr bool
+operator==(const uint3& lhs, const uint3& rhs)
+{
+    return (lhs.x == rhs.x) && (lhs.y == rhs.y) && (lhs.z == rhs.z);
+}
 
 
 struct buffer;
@@ -67,3 +81,32 @@ kernel_name(const shared_kernel& kernel);
 
 } // namespace native
 } // namespace moltensearch
+
+
+namespace std {
+
+
+template <> struct hash<moltensearch::native::uint3> {
+    using argument_type = moltensearch::native::uint3;
+
+    size_t
+    operator()(const argument_type& argument) const noexcept
+    {
+        size_t seed = 0;
+        hash_combine(seed, argument.x);
+        hash_combine(seed, argument.y);
+        hash_combine(seed, argument.z);
+        return seed;
+    }
+
+    template <typename SizeT, typename T>
+    static void
+    hash_combine(SizeT& seed, T value) noexcept
+    {
+        hash<T> make_hash;
+        seed ^= make_hash(value) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    }
+};
+
+
+} // namespace std

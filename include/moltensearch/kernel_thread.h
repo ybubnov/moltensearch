@@ -57,6 +57,12 @@ struct dim3 {
       z(z_)
     {}
 
+    dim3
+    operator/(const dim3& d) const
+    {
+        return dim3(x / d.x, y / d.y, z / d.z);
+    }
+
     friend std::ostream&
     operator<<(std::ostream& os, const dim3& d)
     {

@@ -19,7 +19,12 @@ struct Params {
 ParameterBlock<Params> params;
 
 [numthreads(threads_per_threadgroup_x, threads_per_threadgroup_y, threads_per_threadgroup_z)]
-void Main(uint3 threadId : SV_DispatchThreadID)
+void Main(uint3 group: SV_GroupID, uint3 thread: SV_GroupThreadID)
 {
-    params.output[threadId.x] = params.input1[threadId.x] + params.input2[threadId.x];
+    uint i = group.x * threads_per_threadgroup_x + thread.x;
+    uint j = group.y * threads_per_threadgroup_y + thread.y;
+
+    // TODO: take the sizes from tensor layout.
+    uint x = i * threads_per_threadgroup_y + j;
+    params.output[x] = params.input1[x] + params.input2[x];
 }

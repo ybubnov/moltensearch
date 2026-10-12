@@ -8,6 +8,7 @@
 #include <functional>
 #include <iostream>
 #include <list>
+#include <unordered_map>
 
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_shared.hpp>
@@ -110,7 +111,7 @@ struct kernel {
     vulkan_ptr<vk::DescriptorSetLayout> threadgroup_layout;
     vulkan_ptr<vk::DescriptorSetLayout> descriptors_layout;
     vulkan_ptr<vk::PipelineLayout> pipeline_layout;
-    vulkan_ptr<vk::Pipeline> pipeline;
+    std::unordered_map<uint3, vk::SharedHandle<vk::Pipeline>> pipelines;
 
     kernel()
     : name(),
@@ -118,13 +119,19 @@ struct kernel {
       threadgroup_layout(),
       descriptors_layout(),
       pipeline_layout(),
-      pipeline()
+      pipelines()
     {}
 };
 
 
 shared_kernel
 make_kernel(const shared_device& device, const std::string& name);
+
+
+vk::SharedHandle<vk::Pipeline>
+make_pipeline(
+    const shared_device& device, const shared_kernel& kernel, const uint3& threadgroup_size
+);
 
 
 } // namespace native

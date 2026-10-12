@@ -5,7 +5,7 @@ project(moltensearch
 
 set(project_LIBRARY_VERSION "1.0.0")
 set(project_LIBRARY_SOVERSION "1")
-set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.shaders")
+set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.spvlib")
 
 
 set(CMAKE_CXX_STANDARD 23)

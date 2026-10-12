@@ -1,4 +1,4 @@
-set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.shaders")
+set(project_SHADER_LIBRARY "${CMAKE_PROJECT_NAME}.spvlib")
 
 file(GLOB project_SHADER_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/*.slang)
 
@@ -30,12 +30,16 @@ endforeach()
 add_custom_target(
     ${project_SHADER_LIBRARY}
     DEPENDS ${project_SHADERS}
-    COMMAND tar -c
-    -C ${CMAKE_CURRENT_BINARY_DIR}
-    -f ${CMAKE_BINARY_DIR}/${project_SHADER_LIBRARY}
-    *.spv
+    COMMAND zip -r
+    --quiet
+    --compression-method store
+    --junk-paths
+    --filesync
+    ${CMAKE_BINARY_DIR}/${project_SHADER_LIBRARY}
+    ${CMAKE_CURRENT_BINARY_DIR}
+    --include '\*.spv'
 )
 
 
 set_target_properties(${project_SHADER_LIBRARY} PROPERTIES PREFIX "")
-set_target_properties(${project_SHADER_LIBRARY} PROPERTIES SUFFIX ".shaders")
+set_target_properties(${project_SHADER_LIBRARY} PROPERTIES SUFFIX ".spvlib")

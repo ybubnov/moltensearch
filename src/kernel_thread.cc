@@ -123,20 +123,22 @@ struct kernel_queue {
 
     // Keep the pointer to the Vulkan device, since it's used to create a command buffer
     // on the queue partitioning (when the kernel thread committed a complete batch).
-    native::shared_device device;
-    vk::Queue queue;
-    native::vulkan_ptr<vk::CommandBuffer> commands;
+    native::shared_device _M_device;
+    vk::Queue _M_queue;
+    native::vulkan_ptr<vk::CommandBuffer> _M_commands;
 
     // Signals should outlive the kernel queue instance, therefore we keep them as
     // shared pointers: semaphores connect adjacent queues, and fence synchronizes
     // access to the GPU-backed tensors with the host process.
     // native::vulkan_ptr<vk::Semaphore> prev_sem;
     // native::vulkan_ptr<vk::Semaphore> next_sem;
-    native::vulkan_ptr<vk::Fence> fence;
+    native::vulkan_ptr<vk::Fence> _M_fence;
 
     // A list of descriptors that were created on scheduling of kernels, and which
     // should be freed from the pool, once the command buffer completes the execution.
-    std::list<vk::DescriptorSet> descriptors;
+    std::list<vk::DescriptorSet> _M_descriptors;
+    native::shared_kernel _M_kernel;
+    vk::SharedHandle<vk::Pipeline> _M_pipeline;
 
     /// The \ref kernel_queue constructor.
     ///
@@ -144,23 +146,27 @@ struct kernel_queue {
     /// of the command buffer completion, and (3) semaphore to ensure that command buffers
     /// are executed sequentially.
     kernel_queue(const native::shared_device& device_ptr)
-    : device(device_ptr),
-      queue(construct_command_queue(device_ptr)),
-      commands(construct_command_buffer(device_ptr)),
+    : _M_device(device_ptr),
+      _M_queue(construct_command_queue(device_ptr)),
+      _M_commands(construct_command_buffer(device_ptr)),
       // prev_sem(nullptr),
       // next_sem(device_ptr->ptr->createSemaphoreUnique(vk::SemaphoreCreateInfo())),
-      fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo())),
-      descriptors()
+      _M_fence(device_ptr->ptr->createFenceUnique(vk::FenceCreateInfo())),
+      _M_descriptors(),
+      _M_kernel(),
+      _M_pipeline()
     {
         kernel_queue::dispatch_backlog_thread();
     }
 
     /// The \ref kernel_queue move constructor.
     kernel_queue(kernel_queue&& other)
-    : device(other.device),
-      queue(other.queue),
-      commands(std::move(other.commands)),
-      fence(std::move(other.fence))
+    : _M_device(other._M_device),
+      _M_queue(other._M_queue),
+      _M_commands(std::move(other._M_commands)),
+      _M_fence(std::move(other._M_fence)),
+      _M_kernel(std::move(other._M_kernel)),
+      _M_pipeline(std::move(other._M_pipeline))
     {
         ++thread_size;
     }
@@ -191,23 +197,31 @@ struct kernel_queue {
     kernel_queue
     partition()
     {
-        return kernel_queue(device);
+        return kernel_queue(_M_device);
     }
 
     void
-    checkout(const native::shared_kernel& kernel)
+    enqueue(const native::shared_kernel& kernel, const dim3& threadgroup_size)
     {
-        commands->bindPipeline(vk::PipelineBindPoint::eCompute, kernel->pipeline.get());
+        native::uint3 size(threadgroup_size.x, threadgroup_size.y, threadgroup_size.z);
+
+        _M_kernel = kernel;
+        _M_pipeline = native::make_pipeline(_M_device, kernel, size);
+        _M_commands->bindPipeline(vk::PipelineBindPoint::eCompute, _M_pipeline.get());
     }
 
     void
-    push(const native::shared_kernel& kernel, const char* data, std::size_t size)
+    enqueue(const char* data, std::size_t size)
     {
         if (size == 0) {
             return;
         }
-        commands->pushConstants(
-            /*layout=*/*kernel->pipeline_layout,
+        if (!_M_kernel) {
+            throw std::runtime_error("kernel_queue: unable to encode kernel constants");
+        }
+
+        _M_commands->pushConstants(
+            /*layout=*/*_M_kernel->pipeline_layout,
             /*stageFlags=*/vk::ShaderStageFlagBits::eCompute,
             /*offset=*/0,
             /*size=*/size,
@@ -217,18 +231,22 @@ struct kernel_queue {
 
     template <forward_iterator<native::shared_buffer> ForwardIt>
     void
-    push(const native::shared_kernel& kernel, ForwardIt first, ForwardIt last)
+    enqueue(ForwardIt first, ForwardIt last)
     {
+        if (!_M_kernel) {
+            throw std::runtime_error("kernel_queue: unable to encode kernel parameters");
+        }
+
         vk::DescriptorSetAllocateInfo descriptor_alloc(
-            /*descriptorPool=*/*device->storage_pool,
+            /*descriptorPool=*/*_M_device->storage_pool,
             /*descriptorSetCount=*/1,
-            /*pSetLayouts=*/&*kernel->descriptors_layout
+            /*pSetLayouts=*/&*_M_kernel->descriptors_layout
         );
         const std::vector<vk::DescriptorSet> descriptor_sets =
-            device->ptr->allocateDescriptorSets(descriptor_alloc);
+            _M_device->ptr->allocateDescriptorSets(descriptor_alloc);
 
         auto descriptor_set = descriptor_sets.front();
-        descriptors.push_back(descriptor_set);
+        _M_descriptors.push_back(descriptor_set);
 
         auto buffers_size = std::distance(first, last);
         std::vector<vk::WriteDescriptorSet> rwset(buffers_size);
@@ -251,14 +269,14 @@ struct kernel_queue {
             );
         }
 
-        device->ptr->updateDescriptorSets(rwset, {});
+        _M_device->ptr->updateDescriptorSets(rwset, {});
 
         // Bind the kernel parameters to the second descriptor set (index = 1), since
         // the first descriptor set (0) is reserved for setting up the threadgroup size
         // of the shader during the runtime.
-        commands->bindDescriptorSets(
+        _M_commands->bindDescriptorSets(
             /*pipelineBindPoint=*/vk::PipelineBindPoint::eCompute,
-            /*layout=*/kernel->pipeline_layout.get(),
+            /*layout=*/_M_kernel->pipeline_layout.get(),
             /*firstSet=*/1,
             /*descriptorSets=*/{descriptor_set},
             /*dynamicOffsets=*/{}
@@ -266,9 +284,34 @@ struct kernel_queue {
     }
 
     void
-    dispatch(dim3 grid, dim3 group)
+    dispatch(const dim3& threadgroups_per_grid)
     {
-        commands->dispatch(grid.numel(), 1, 1);
+        _M_commands->dispatch(
+            threadgroups_per_grid.x, threadgroups_per_grid.y, threadgroups_per_grid.z
+        );
+        _M_kernel = {};
+        _M_pipeline = {};
+    }
+
+    static void
+    wait_for_fence(
+        native::vulkan_ptr<vk::Fence>&& fence,
+        const native::shared_device& device,
+        std::list<vk::DescriptorSet> descriptors
+    )
+    {
+        auto _ = device->ptr->waitForFences(
+            /*fenceCount=*/1, /*fences=*/&fence.get(), /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX
+        );
+
+        // TODO: synchronize access to storage pool!
+        for (auto& descriptor : descriptors) {
+            auto _ = device->ptr->freeDescriptorSets(
+                /*descriptorPool=*/device->storage_pool.get(),
+                /*descriptorSetCount=*/1,
+                /*descriptorSets=*/&descriptor
+            );
+        }
     }
 
     void
@@ -280,34 +323,18 @@ struct kernel_queue {
             /*pWaitSemaphores=*/nullptr,
             /*pWaitDstStageMask=*/nullptr,
             /*commandBufferCount=*/1,
-            /*pCommandBuffers=*/&commands.get()
+            /*pCommandBuffers=*/&_M_commands.get()
         );
 
-        commands->end();
-        queue.submit({submit_info}, fence.get());
+        _M_commands->end();
+        _M_queue.submit({submit_info}, _M_fence.get());
 
         // Put into the queue backlog a synchronization primitive, so that promise, that
-        // is set in the kernel thread only released, when the device processed the
+        // is set in the kernel thread is released only when the device processed the
         // command buffer and updated the fence state.
-        on_completed([fence = std::move(fence), device = device, descriptors = descriptors]() {
-            auto _ = device->ptr->waitForFences(
-                /*fenceCount=*/1,
-                /*fences=*/&fence.get(),
-                /*waitAll=*/VK_TRUE,
-                /*timeout=*/UINT64_MAX
-            );
-
-            // TODO: free descriptors from the pool, even when queue wasn't committed?
-            for (auto& descriptor : descriptors) {
-                auto _ = device->ptr->freeDescriptorSets(
-                    /*descriptorPool=*/device->storage_pool.get(),
-                    /*descriptorSetCount=*/1,
-                    /*descriptorSets=*/&descriptor
-                );
-            }
-        });
-
-        fence = {};
+        on_completed([fence = std::move(_M_fence), device = _M_device, sets = _M_descriptors](
+                     ) mutable { kernel_queue::wait_for_fence(std::move(fence), device, sets); });
+        _M_fence = {};
     }
 
     ~kernel_queue() { kernel_queue::release_backlog_thread(); }
@@ -365,12 +392,12 @@ hardware_function_encoder::on_completed(kernel_callback_type&& callback)
 
 
 hardware_resources
-hardware_function_encoder::dispatch(dim3 grid, dim3 group)
+hardware_function_encoder::dispatch(dim3 threads_per_grid, dim3 threadgroup_size)
 {
-    _M_queue->checkout(_M_kernel);
-    _M_queue->push(_M_kernel, _M_resources.constants.data(), _M_resources.constants.size());
-    _M_queue->push(_M_kernel, _M_resources.buffers.begin(), _M_resources.buffers.end());
-    _M_queue->dispatch(grid, group);
+    _M_queue->enqueue(_M_kernel, threadgroup_size);
+    _M_queue->enqueue(_M_resources.constants.data(), _M_resources.constants.size());
+    _M_queue->enqueue(_M_resources.buffers.begin(), _M_resources.buffers.end());
+    _M_queue->dispatch(threads_per_grid / threadgroup_size);
     return _M_resources;
 }
 
