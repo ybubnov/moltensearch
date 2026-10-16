@@ -163,11 +163,15 @@ make_device(std::size_t max_threads, std::size_t capacity)
     device_ptr->ptr = vk::SharedHandle(device_ptr->physical_device.createDevice(device_props));
     device_ptr->cache = device_ptr->ptr->createPipelineCacheUnique(vk::PipelineCacheCreateInfo());
 
-    // Allow to use 16 storage buffer descriptors per shader at max.
-    auto shaders_pool_size = (max_threads + 1) * capacity;
-    auto storage_pool_size = vk::DescriptorPoolSize(
-        /*type=*/vk::DescriptorType::eStorageBuffer,
-        /*descriptorCount=*/shaders_pool_size * 16
+    // Allow to use N storage buffer descriptors per shader at max (those are going to be
+    // used to encode shader parameters), and the same amount of uniform descriptors (those
+    // are going to be used to encode layout of the tensors).
+    auto shaders_dispatch_size = static_cast<uint32_t>((max_threads + 1) * capacity);
+    auto buffers_dispatch_size = shaders_dispatch_size * 8;
+
+    std::vector<vk::DescriptorPoolSize> buffers_dispatch_capacity(
+        {{/*type=*/vk::DescriptorType::eStorageBuffer, /*descriptorCount=*/buffers_dispatch_size},
+         {/*type=*/vk::DescriptorType::eUniformBuffer, /*descriptorCount=*/buffers_dispatch_size}}
     );
 
     // This configuration allows to schedule max_threads (in-flight frames), each
@@ -175,8 +179,8 @@ make_device(std::size_t max_threads, std::size_t capacity)
     device_ptr->storage_pool =
         device_ptr->ptr->createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo(
             /*flags=*/vk::DescriptorPoolCreateFlags(),
-            /*maxSets=*/shaders_pool_size,
-            /*poolSizes=*/storage_pool_size
+            /*maxSets=*/buffers_dispatch_size,
+            /*poolSizes=*/buffers_dispatch_capacity
         ));
     device_ptr->command_pool = device_ptr->ptr->createCommandPoolUnique(vk::CommandPoolCreateInfo{
         vk::CommandPoolCreateFlags(),

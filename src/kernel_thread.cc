@@ -210,25 +210,6 @@ struct kernel_queue {
         _M_commands->bindPipeline(vk::PipelineBindPoint::eCompute, _M_pipeline.get());
     }
 
-    void
-    enqueue(const char* data, std::size_t size)
-    {
-        if (size == 0) {
-            return;
-        }
-        if (!_M_kernel) {
-            throw std::runtime_error("kernel_queue: unable to encode kernel constants");
-        }
-
-        _M_commands->pushConstants(
-            /*layout=*/*_M_kernel->pipeline_layout,
-            /*stageFlags=*/vk::ShaderStageFlagBits::eCompute,
-            /*offset=*/0,
-            /*size=*/size,
-            /*data=*/data
-        );
-    }
-
     template <forward_iterator<native::shared_buffer> ForwardIt>
     void
     enqueue(ForwardIt first, ForwardIt last)
@@ -395,7 +376,6 @@ hardware_resources
 hardware_function_encoder::dispatch(dim3 threads_per_grid, dim3 threadgroup_size)
 {
     _M_queue->enqueue(_M_kernel, threadgroup_size);
-    _M_queue->enqueue(_M_resources.constants.data(), _M_resources.constants.size());
     _M_queue->enqueue(_M_resources.buffers.begin(), _M_resources.buffers.end());
     _M_queue->dispatch(threads_per_grid / threadgroup_size);
     return _M_resources;

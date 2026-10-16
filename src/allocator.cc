@@ -114,28 +114,49 @@ _HardwareHeapAllocator::allocate(std::size_t size)
 */
 
 
-struct _HardwareMemoryAllocator::_Memory {
-    native::shared_device device;
-};
+hardware_memory_allocator::hardware_memory_allocator(const native::shared_device& device)
+: _M_device(device)
+{}
 
 
-_HardwareMemoryAllocator::_HardwareMemoryAllocator(const native::shared_device& device)
-: _M_mem(std::make_shared<_Memory>())
+hardware_memory_allocator::container_pointer
+hardware_memory_allocator::allocate(size_type size)
 {
-    _M_mem->device = device;
-}
-
-
-_HardwareMemoryAllocator::container_pointer
-_HardwareMemoryAllocator::allocate(std::size_t size)
-{
-    auto buffer_ptr = native::make_buffer(_M_mem->device, size);
+    auto buffer_ptr = native::make_buffer(_M_device, size);
     return std::make_shared<container_type>(buffer_ptr);
 }
 
 
-_HardwareMemoryAllocator::container_pointer
-_HardwareMemoryAllocator::allocate(const void* ptr, std::size_t size)
+hardware_memory_allocator::container_pointer
+hardware_memory_allocator::allocate(const_pointer ptr, size_type size)
+{
+    auto container_ptr = allocate(size);
+    container_ptr->mmap();
+
+    const auto first = static_cast<const uint8_t*>(ptr);
+    auto output = static_cast<uint8_t*>(container_ptr->data_ptr());
+    std::copy_n(first, size, output);
+
+    container_ptr->munmap();
+    return container_ptr;
+}
+
+
+uniform_memory_allocator::uniform_memory_allocator(const native::shared_device& device)
+: _M_device(device)
+{}
+
+
+uniform_memory_allocator::container_pointer
+uniform_memory_allocator::allocate(size_type size)
+{
+    auto buffer_ptr = native::make_buffer(_M_device, size);
+    return std::make_shared<container_type>(buffer_ptr);
+}
+
+
+uniform_memory_allocator::container_pointer
+uniform_memory_allocator::allocate(const_pointer ptr, size_type size)
 {
     auto container_ptr = allocate(size);
     container_ptr->mmap();

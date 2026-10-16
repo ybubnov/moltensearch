@@ -574,27 +574,6 @@ private:
 */
 
 
-class _HardwareMemoryAllocator {
-public:
-    using container_type = hardware_memory_container<void>;
-    using container_pointer = std::shared_ptr<container_type>;
-
-    _HardwareMemoryAllocator(const native::shared_device& device);
-    _HardwareMemoryAllocator(const _HardwareMemoryAllocator&) = default;
-
-    container_pointer
-    allocate(std::size_t size);
-
-    container_pointer
-    allocate(const void* ptr, std::size_t size);
-
-private:
-    struct _Memory;
-
-    std::shared_ptr<_Memory> _M_mem;
-};
-
-
 /// This class creates tracked buffer resources directly from the device.
 ///
 /// This is the default implementation of the hardware memory allocator, all resources are
@@ -609,24 +588,38 @@ public:
     using container_type = hardware_memory_container<void>;
     using container_pointer = std::shared_ptr<container_type>;
 
-    hardware_memory_allocator(const native::shared_device& device)
-    : _M_alloc(device)
-    {}
+    hardware_memory_allocator(const native::shared_device& device);
 
     container_pointer
-    allocate(size_type size)
-    {
-        return _M_alloc.allocate(size);
-    }
+    allocate(size_type size);
 
     container_pointer
-    allocate(const_pointer ptr, size_type size)
-    {
-        return _M_alloc.allocate(ptr, size);
-    }
+    allocate(const_pointer ptr, size_type size);
 
 private:
-    _HardwareMemoryAllocator _M_alloc;
+    native::shared_device _M_device;
+};
+
+
+class uniform_memory_allocator {
+public:
+    using value_type = void;
+    using pointer = value_type*;
+    using const_pointer = const value_type*;
+    using size_type = std::size_t;
+    using container_type = hardware_memory_container<void>;
+    using container_pointer = std::shared_ptr<container_type>;
+
+    uniform_memory_allocator(const native::shared_device& device);
+
+    container_pointer
+    allocate(size_type size);
+
+    container_pointer
+    allocate(const_pointer ptr, size_type size);
+
+private:
+    native::shared_device _M_device;
 };
 
 

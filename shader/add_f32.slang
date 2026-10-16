@@ -10,13 +10,29 @@
 [vk::constant_id(1)] const uint threads_per_threadgroup_y = 1;
 [vk::constant_id(2)] const uint threads_per_threadgroup_z = 1;
 
-struct Params {
-    RWStructuredBuffer<float32_t> output;
-    StructuredBuffer<float32_t> input1;
-    StructuredBuffer<float32_t> input2;
+struct TensorAccessor<let N : uint> {
+    uint sizes[N];
+    uint strides[N];
+    uint offsets[N];
 };
 
-ParameterBlock<Params> params;
+struct Tensor<T, let N : uint> {
+    ConstantBuffer<TensorAccessor<N>> accessor;
+    StructuredBuffer<T> data;
+};
+
+struct RWTensor<T, let N : uint> {
+    ConstantBuffer<TensorAccessor<N>> accessor;
+    RWStructuredBuffer<T> data;
+};
+
+struct Params<T> {
+    RWTensor<T, 2> output;
+    Tensor<T, 2> input1;
+    Tensor<T, 2> input2;
+};
+
+ParameterBlock<Params<float32_t>> params;
 
 [numthreads(threads_per_threadgroup_x, threads_per_threadgroup_y, threads_per_threadgroup_z)]
 void Main(uint3 group: SV_GroupID, uint3 thread: SV_GroupThreadID)
@@ -24,7 +40,9 @@ void Main(uint3 group: SV_GroupID, uint3 thread: SV_GroupThreadID)
     uint i = group.x * threads_per_threadgroup_x + thread.x;
     uint j = group.y * threads_per_threadgroup_y + thread.y;
 
-    // TODO: take the sizes from tensor layout.
-    uint x = i * threads_per_threadgroup_y + j;
-    params.output[x] = params.input1[x] + params.input2[x];
+    uint xo = i * params.output.accessor.strides[0] + j * params.output.accessor.strides[1];
+    uint x1 = i * params.input1.accessor.strides[0] + j * params.input1.accessor.strides[1];
+    uint x2 = i * params.input2.accessor.strides[0] + j * params.input2.accessor.strides[1];
+
+    params.output.data[xo] = params.input1.data[x1] + params.input2.data[x2];
 }

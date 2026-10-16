@@ -154,15 +154,28 @@ public:
         encode(scalar.data_ptr(), sizeof(typename Scalar::value_type));
     }
 
+    template <std::size_t N>
+    void
+    encode(tensor_layout<N>&& layout)
+    {
+        // TODO: create a uniform buffer and put the layout there.
+        //
+        // using T = decltype(layout);
+        // auto alloc = rebind_allocator<T, uniform_allocator_type>(_M_uniform_allocator);
+        // auto container = alloc.allocate(&layout, sizeof(layout));
+        // container->munmap();
+        //
+        // encode(container.storage(), container.storage_offset());
+    }
+
     template <typename T, immutable_hardware_tensor_t<T> Tensor>
     void
-    encode(const Tensor& tensor)
+    encode(const Tensor& t)
     {
-        // auto layout = tensor.layout();
-        auto& container = tensor.container();
+        auto& container = t.container();
         container.munmap();
 
-        // encode(&layout, sizeof(layout));
+        encode(t.layout());
         encode(container.storage(), container.storage_offset());
 
         // Mark all hardware-allocated tensors of the command as memory barriers,
@@ -178,17 +191,16 @@ public:
         auto alloc = rebind_allocator<T, allocator_type>(_M_allocator);
         auto container = alloc.allocate(t.data_ptr(), t.numel());
 
-        // auto layout = tensor.layout();
-        // encode(&layout, sizeof(layout));
         container->munmap();
+        encode(t.layout());
         encode(container->storage(), container->storage_offset());
     }
 
     template <typename T, immutable_filebuf_tensor_t<T> Tensor>
     void
-    encode(const Tensor& tensor)
+    encode(const Tensor& t)
     {
-        auto& container = tensor.container();
+        auto& container = t.container();
 
         // TODO: consider adding a mutex to the filebuf container, to control
         // exclusive access to the container memory -mapping/-unmapping logic.
@@ -201,11 +213,10 @@ public:
         // on_completed([container = container]() { container.munmap(); });
 
         auto alloc = rebind_allocator<T, allocator_type>(_M_allocator);
-        auto container_ptr = alloc.allocate(tensor.data_ptr(), tensor.numel());
+        auto container_ptr = alloc.allocate(t.data_ptr(), t.numel());
         container.munmap();
 
-        // auto layout = tensor.layout();
-        // encode(&layout, sizeof(layout));
+        encode(t.layout());
         encode(container_ptr->storage(), container_ptr->storage_offset());
     }
 
