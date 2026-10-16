@@ -171,6 +171,12 @@ struct kernel_queue {
         ++thread_size;
     }
 
+    const native::shared_device&
+    get_device() const
+    {
+        return _M_device;
+    }
+
     static vk::Queue
     construct_command_queue(const native::shared_device& device)
     {
@@ -239,12 +245,21 @@ struct kernel_queue {
             rwbufs[i] = vk::DescriptorBufferInfo(
                 /*buffer=*/buffer->ptr.get(), /*offset=*/0, /*range=*/native::size(buffer)
             );
+
+            vk::DescriptorType descriptor_type;
+            if (buffer->usage == vk::BufferUsageFlagBits::eStorageBuffer) {
+                descriptor_type = vk::DescriptorType::eStorageBuffer;
+            } else if (buffer->usage == vk::BufferUsageFlagBits::eUniformBuffer) {
+                descriptor_type = vk::DescriptorType::eUniformBuffer;
+            } else {
+                throw std::invalid_argument("kernel_queue: unsupported buffer usage type");
+            }
             rwset[i] = vk::WriteDescriptorSet(
                 /*dstSet=*/descriptor_set,
                 /*dstBinding=*/i,
                 /*dstArrayElement=*/0,
                 /*descriptorCount=*/1,
-                /*descriptorType=*/vk::DescriptorType::eStorageBuffer,
+                /*descriptorType=*/descriptor_type,
                 /*pImageInfo=*/nullptr,
                 /*pBufferInfo=*/&rwbufs.at(i)
             );
@@ -329,7 +344,8 @@ std::atomic<std::size_t> kernel_queue::thread_size = {0};
 hardware_function_encoder::hardware_function_encoder(
     const std::shared_ptr<kernel_queue>& queue_ptr, hardware_function_encoder::allocator_type alloc
 )
-: _M_allocator(alloc),
+: _M_data_alloc(alloc),
+  _M_layout_alloc(queue_ptr->get_device()),
   _M_queue(queue_ptr),
   _M_kernel(),
   _M_resources()

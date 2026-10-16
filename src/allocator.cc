@@ -122,7 +122,7 @@ hardware_memory_allocator::hardware_memory_allocator(const native::shared_device
 hardware_memory_allocator::container_pointer
 hardware_memory_allocator::allocate(size_type size)
 {
-    auto buffer_ptr = native::make_buffer(_M_device, size);
+    auto buffer_ptr = native::make_buffer(_M_device, size, vk::BufferUsageFlagBits::eStorageBuffer);
     return std::make_shared<container_type>(buffer_ptr);
 }
 
@@ -150,7 +150,7 @@ uniform_memory_allocator::uniform_memory_allocator(const native::shared_device& 
 uniform_memory_allocator::container_pointer
 uniform_memory_allocator::allocate(size_type size)
 {
-    auto buffer_ptr = native::make_buffer(_M_device, size);
+    auto buffer_ptr = native::make_buffer(_M_device, size, vk::BufferUsageFlagBits::eUniformBuffer);
     return std::make_shared<container_type>(buffer_ptr);
 }
 

@@ -105,7 +105,8 @@ public:
     using allocator_type = polymorphic_hardware_allocator<void>;
 
 private:
-    allocator_type _M_allocator;
+    allocator_type _M_data_alloc;
+    uniform_memory_allocator _M_layout_alloc;
     std::shared_ptr<kernel_queue> _M_queue;
     native::shared_kernel _M_kernel;
     hardware_resources _M_resources;
@@ -158,14 +159,10 @@ public:
     void
     encode(tensor_layout<N>&& layout)
     {
-        // TODO: create a uniform buffer and put the layout there.
-        //
-        // using T = decltype(layout);
-        // auto alloc = rebind_allocator<T, uniform_allocator_type>(_M_uniform_allocator);
-        // auto container = alloc.allocate(&layout, sizeof(layout));
-        // container->munmap();
-        //
-        // encode(container.storage(), container.storage_offset());
+        auto container = _M_layout_alloc.allocate(&layout, sizeof(layout));
+        container->munmap();
+
+        encode(container->storage(), container->storage_offset());
     }
 
     template <typename T, immutable_hardware_tensor_t<T> Tensor>
@@ -188,7 +185,7 @@ public:
     void
     encode(const Tensor& t)
     {
-        auto alloc = rebind_allocator<T, allocator_type>(_M_allocator);
+        auto alloc = rebind_allocator<T, allocator_type>(_M_data_alloc);
         auto container = alloc.allocate(t.data_ptr(), t.numel());
 
         container->munmap();
@@ -212,7 +209,7 @@ public:
         //
         // on_completed([container = container]() { container.munmap(); });
 
-        auto alloc = rebind_allocator<T, allocator_type>(_M_allocator);
+        auto alloc = rebind_allocator<T, allocator_type>(_M_data_alloc);
         auto container_ptr = alloc.allocate(t.data_ptr(), t.numel());
         container.munmap();
 

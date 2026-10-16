@@ -15,6 +15,7 @@ foreach(project_SHADER_SOURCE ${project_SHADER_SOURCES})
             -capability SPV_KHR_bfloat16
             -fspv-reflect
             -fvk-use-entrypoint-name
+            -fvk-use-scalar-layout
             -target spirv
             -stage compute
             -entry Main

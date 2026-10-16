@@ -65,18 +65,19 @@ size(const shared_buffer& buffer)
 
 
 shared_buffer
-make_buffer(const shared_device& device, std::size_t size)
+make_buffer(const shared_device& device, std::size_t size, vk::BufferUsageFlags usage)
 {
     auto buffer = std::shared_ptr<native::buffer>(new native::buffer(), buffer_deleter());
     auto buffer_info = vk::BufferCreateInfo{
         /*flags=*/vk::BufferCreateFlags(),
         /*size=*/static_cast<uint32_t>(size),
-        /*usage=*/vk::BufferUsageFlagBits::eStorageBuffer,
+        /*usage=*/usage,
         /*sharingMode=*/vk::SharingMode::eExclusive,
         /*queueFamilyIndexCount=*/1,
         /*pQueueFamilyIndices=*/&device->queue_family_index
     };
 
+    buffer->usage = usage;
     buffer->size = size;
     buffer->device = device;
     buffer->ptr = device->ptr->createBufferUnique(buffer_info);

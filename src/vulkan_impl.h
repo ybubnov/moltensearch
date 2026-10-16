@@ -30,6 +30,7 @@ struct buffer {
     shared_device device;
     vulkan_ptr<vk::DeviceMemory> mem;
     vulkan_ptr<vk::Buffer> ptr;
+    vk::BufferUsageFlags usage;
     std::size_t size;
     void* mapped;
 
@@ -37,6 +38,7 @@ struct buffer {
     : device(),
       mem(),
       ptr(),
+      usage(),
       size(0),
       mapped(nullptr)
     {}
@@ -78,11 +80,7 @@ struct buffer_deleter {
 
 
 shared_buffer
-make_buffer(const shared_device& device, std::size_t size);
-
-
-// shared_buffer
-// make_buffer(std::size_t size, buffer::deleter_type deleter);
+make_buffer(const shared_device& device, std::size_t size, vk::BufferUsageFlags usage);
 
 
 struct device {
