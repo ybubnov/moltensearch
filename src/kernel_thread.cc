@@ -216,7 +216,7 @@ struct kernel_queue {
         _M_commands->bindPipeline(vk::PipelineBindPoint::eCompute, _M_pipeline.get());
     }
 
-    template <forward_iterator<native::shared_buffer> ForwardIt>
+    template <forward_iterator<std::pair<native::shared_buffer, std::size_t>> ForwardIt>
     void
     enqueue(ForwardIt first, ForwardIt last)
     {
@@ -241,9 +241,11 @@ struct kernel_queue {
 
         auto it = first;
         for (std::size_t i = 0; i < buffers_size && it != last; ++i) {
-            const auto& buffer = *it++;
+            const auto& [buffer, offset] = *it++;
             rwbufs[i] = vk::DescriptorBufferInfo(
-                /*buffer=*/buffer->ptr.get(), /*offset=*/0, /*range=*/native::size(buffer)
+                /*buffer=*/buffer->ptr.get(),
+                /*offset=*/offset,
+                /*range=*/native::size(buffer) - offset
             );
 
             vk::DescriptorType descriptor_type;
@@ -370,7 +372,7 @@ hardware_function_encoder::encode(const void* data, std::size_t size)
 void
 hardware_function_encoder::encode(const native::shared_buffer& buffer, std::size_t offset)
 {
-    _M_resources.buffers.push_back(buffer);
+    _M_resources.buffers.emplace_back(buffer, offset);
 }
 
 

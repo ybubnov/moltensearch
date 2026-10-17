@@ -88,7 +88,7 @@ struct hardware_resources {
     // This vector is necessary to push constants to the command buffer from a
     // contiguous chunk of memory.
     std::vector<char> constants;
-    std::vector<native::shared_buffer> buffers;
+    std::vector<std::pair<native::shared_buffer, std::size_t>> buffers;
     std::vector<native::shared_buffer> barriers;
 
     /// The \hardware_resources default constructor.
