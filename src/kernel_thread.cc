@@ -224,13 +224,16 @@ struct kernel_queue {
             throw std::runtime_error("kernel_queue: unable to encode kernel parameters");
         }
 
-        vk::DescriptorSetAllocateInfo descriptor_alloc(
-            /*descriptorPool=*/*_M_device->storage_pool,
-            /*descriptorSetCount=*/1,
-            /*pSetLayouts=*/&*_M_kernel->descriptors_layout
-        );
-        const std::vector<vk::DescriptorSet> descriptor_sets =
-            _M_device->ptr->allocateDescriptorSets(descriptor_alloc);
+        std::vector<vk::DescriptorSet> descriptor_sets;
+        {
+            std::scoped_lock lock(_M_device->storage_mu);
+            vk::DescriptorSetAllocateInfo descriptor_alloc(
+                /*descriptorPool=*/*_M_device->storage_pool,
+                /*descriptorSetCount=*/1,
+                /*pSetLayouts=*/&*_M_kernel->descriptors_layout
+            );
+            descriptor_sets = _M_device->ptr->allocateDescriptorSets(descriptor_alloc);
+        }
 
         auto descriptor_set = descriptor_sets.front();
         _M_descriptors.push_back(descriptor_set);
@@ -302,7 +305,7 @@ struct kernel_queue {
             /*fenceCount=*/1, /*fences=*/&fence.get(), /*waitAll=*/VK_TRUE, /*timeout=*/UINT64_MAX
         );
 
-        // TODO: synchronize access to storage pool!
+        std::scoped_lock lock(device->storage_mu);
         for (auto& descriptor : descriptors) {
             auto _ = device->ptr->freeDescriptorSets(
                 /*descriptorPool=*/device->storage_pool.get(),

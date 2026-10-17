@@ -8,6 +8,7 @@
 #include <functional>
 #include <iostream>
 #include <list>
+#include <mutex>
 #include <unordered_map>
 
 #include <vulkan/vulkan.hpp>
@@ -91,6 +92,7 @@ struct device {
     vulkan_ptr<vk::PipelineCache> cache;
     vulkan_ptr<vk::CommandPool> command_pool;
     vulkan_ptr<vk::DescriptorPool> storage_pool;
+    std::mutex storage_mu;
 
     device()
     : queue_family_index(~0),
