@@ -9,6 +9,7 @@
 
 #include <spirv_reflect.h>
 #include <vulkan/vulkan.hpp>
+#include <zip.h>
 
 #include <moltensearch/native.h>
 
@@ -17,6 +18,33 @@
 
 namespace moltensearch {
 namespace native {
+
+
+struct zip_error {
+    zip_error_t e;
+
+    zip_error(const zip_error&) = delete;
+    zip_error(zip_error&&) = default;
+
+    explicit zip_error(int code) { zip_error_init_with_code(&e, code); }
+
+    zip_error&
+    operator=(const zip_error&) = delete;
+
+    zip_error_t*
+    get()
+    {
+        return &e;
+    }
+
+    const char*
+    str()
+    {
+        return zip_error_strerror(&e);
+    }
+
+    ~zip_error() { zip_error_fini(&e); }
+};
 
 
 void
@@ -111,8 +139,65 @@ make_buffer(const shared_device& device, std::size_t size, vk::BufferUsageFlags 
 }
 
 
+auto
+make_kernel_lib(const std::filesystem::path& path)
+{
+    std::unordered_map<std::string, std::vector<char>> lib;
+
+    using zip_ptr = std::unique_ptr<zip_t, decltype(&zip_discard)>;
+    using zip_file_ptr = std::unique_ptr<zip_file_t, decltype(&zip_fclose)>;
+
+    int errc = 0;
+    zip_ptr za(zip_open(path.c_str(), ZIP_RDONLY, &errc), &zip_discard);
+    if (za == nullptr) {
+        zip_error err(errc);
+        throw std::runtime_error(std::format("zip: failed opening spir-v library: {}", err.str()));
+    }
+
+    const zip_uint64_t size = zip_get_num_entries(za.get(), 0);
+    for (zip_uint64_t i = 0; i < size; i++) {
+        zip_stat_t st;
+        if (zip_stat_index(za.get(), i, 0, &st) != 0) {
+            continue;
+        }
+        if (!(st.valid & ZIP_STAT_NAME) || !(st.valid & ZIP_STAT_SIZE)) {
+            continue;
+        }
+
+        const size_t name_len = std::strlen(st.name);
+        if (name_len == 0 || st.name[name_len - 1] == '/') {
+            continue;
+        }
+
+        zip_file_ptr zf(zip_fopen_index(za.get(), i, 0), &zip_fclose);
+        if (zf == nullptr) {
+            throw std::runtime_error(std::format(
+                "zip: failed opening spir-v shader '{}', {}", st.name, zip_strerror(za.get())
+            ));
+        }
+
+        std::vector<char> data(st.size);
+        zip_uint64_t read = 0;
+        while (read < st.size) {
+            zip_int64_t r = zip_fread(zf.get(), data.data() + read, st.size - read);
+            if (r <= 0) {
+                throw std::runtime_error(std::format(
+                    "zip: failed reading spir-v shader '{}', {}", st.name,
+                    zip_file_strerror(zf.get())
+                ));
+            }
+            read += static_cast<zip_uint64_t>(r);
+        }
+
+        lib.insert_or_assign(st.name, data);
+    }
+
+    return lib;
+}
+
+
 shared_device
-make_device(std::size_t max_threads, std::size_t capacity)
+make_device(const std::filesystem::path& path, std::size_t max_threads, std::size_t capacity)
 {
     auto device_ptr = std::make_shared<moltensearch::native::device>();
 
@@ -187,6 +272,7 @@ make_device(std::size_t max_threads, std::size_t capacity)
         vk::CommandPoolCreateFlags(),
         device_ptr->queue_family_index,
     });
+    device_ptr->lib = make_kernel_lib(path);
 
     return device_ptr;
 }
@@ -276,19 +362,12 @@ make_descriptors_layout(const shared_device& device, const uint32_t* code, std::
 shared_kernel
 make_kernel(const shared_device& device, const std::string& name)
 {
-    std::ifstream shader_file(std::format("build/{}.spv", name), std::ios::binary | std::ios::ate);
-    if (!shader_file.is_open()) {
-        throw std::runtime_error(std::format("vulkan: failed opening shader '{}'", name));
+    const auto it = device->lib.find(std::format("{}.spv", name));
+    if (it == device->lib.end()) {
+        throw std::runtime_error(std::format("vulkan: shader '{}' not found", name));
     }
 
-    std::vector<char> shader_bytes(shader_file.tellg());
-    shader_file.seekg(0);
-    shader_file.read(shader_bytes.data(), shader_bytes.size());
-
-    if (shader_file.gcount() != shader_bytes.size()) {
-        throw std::runtime_error(std::format("vulkan: failed reading shader '{}'", name));
-    }
-
+    const auto& shader_bytes = it->second;
     auto shader_unicode = reinterpret_cast<const uint32_t*>(shader_bytes.data());
 
     auto kernel_ptr = std::make_shared<native::kernel>();

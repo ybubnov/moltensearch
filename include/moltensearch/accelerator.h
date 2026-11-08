@@ -87,9 +87,9 @@ public:
     ///
     /// When the library is distributed as a bundle, then it's possible to load the shader
     /// library from the bundle. This constructor performs lookup of the distribution bundle
-    /// and loads shader library named `moltensearch.metallib`.
+    /// and loads shader library named `moltensearch.spvlib`.
     ///
-    /// explicit hardware_accelerator(std::size_t thread_capacity = 64);
+    explicit hardware_accelerator(std::size_t max_threads = 4, std::size_t thread_capacity = 64);
 
     /// Get name of the hardware accelerator.
     std::string

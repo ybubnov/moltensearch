@@ -15,7 +15,7 @@ using namespace moltensearch;
 
 TEST_CASE("Kernel thread", "[kernel::thread]")
 {
-    hardware_accelerator gpu0("", 1, 1);
+    hardware_accelerator gpu0(1, 1);
     kernel::add<float> add(gpu0);
 
     auto input1 = shared_tensor(full<float>({3, 4, 15}, 1.0));

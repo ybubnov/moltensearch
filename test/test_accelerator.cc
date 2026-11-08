@@ -14,14 +14,15 @@ using namespace moltensearch;
 
 TEST_CASE("Create accelerator and print name", "[accelerator]")
 {
-    hardware_accelerator gpu0("", /*max_threads=*/1, /*capacity=*/1);
+    hardware_accelerator gpu0(/*max_threads=*/1, /*capacity=*/1);
     std::cout << gpu0.name() << std::endl;
 }
 
 
 TEST_CASE("Create kernel", "[accelerator]")
 {
-    auto device_ptr = native::make_device(/*max_threads=*/0, /*capacity=*/1);
-    auto kernel_ptr = native::make_kernel(device_ptr, "shader/add_f32");
+    auto device_ptr =
+        native::make_device("build/moltensearch.spvlib", /*max_threads=*/0, /*capacity=*/1);
+    auto kernel_ptr = native::make_kernel(device_ptr, "add_f32");
     std::cout << native::kernel_name(kernel_ptr) << std::endl;
 }

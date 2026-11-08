@@ -5,11 +5,12 @@
   "homepage": "https://github.com/ybubnov/lavasearch",
   "dependencies": [
     "catch2",
+    "function2",
+    "libzip",
     "rapidhash",
     "shader-slang",
     "spirv-headers",
     "spirv-reflect",
-    "vulkan-headers",
-    "function2"
+    "vulkan-headers"
   ]
 }

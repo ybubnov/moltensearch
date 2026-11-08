@@ -26,9 +26,14 @@ _StringHash::operator()(const void* s, std::size_t len) const noexcept
 hardware_accelerator::hardware_accelerator(
     const std::filesystem::path& path, std::size_t max_threads, std::size_t thread_capacity
 )
-: _M_device(native::make_device(max_threads, thread_capacity)),
+: _M_device(native::make_device(path, max_threads, thread_capacity)),
   _M_kernels(std::make_shared<kernel_container_type>(/*bucket_size=*/128)),
   _M_thread(std::make_shared<recursive_kernel_thread>(_M_device, max_threads, thread_capacity))
+{}
+
+
+hardware_accelerator::hardware_accelerator(std::size_t max_threads, std::size_t thread_capacity)
+: hardware_accelerator("build/moltensearch.spvlib", max_threads, thread_capacity)
 {}
 
 

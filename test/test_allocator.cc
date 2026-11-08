@@ -13,7 +13,7 @@ using namespace moltensearch;
 
 TEST_CASE("Allocate hardware container", "[allocator]")
 {
-    hardware_accelerator gpu0("");
+    hardware_accelerator gpu0;
     auto alloc = hardware_memory_allocator(gpu0.get_native_device());
 
     auto b = alloc.allocate(10);

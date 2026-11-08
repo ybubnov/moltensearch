@@ -93,6 +93,7 @@ struct device {
     vulkan_ptr<vk::CommandPool> command_pool;
     vulkan_ptr<vk::DescriptorPool> storage_pool;
     std::mutex storage_mu;
+    std::unordered_map<std::string, std::vector<char>> lib;
 
     device()
     : queue_family_index(~0),
@@ -100,7 +101,10 @@ struct device {
       physical_device(),
       ptr(),
       cache(),
-      command_pool()
+      command_pool(),
+      storage_pool(),
+      storage_mu(),
+      lib()
     {}
 };
 
