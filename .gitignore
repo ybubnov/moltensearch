@@ -1,6 +1,5 @@
 # Build
 build/
-lib/
 test_fixture/
 
 # Ignore conan-generated presents

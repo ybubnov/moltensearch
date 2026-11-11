@@ -32,14 +32,14 @@ find_library(moltenvk_LIBRARY NAMES MoltenVK PATHS "/opt/homebrew/Cellar/molten-
 include_directories(${PROJECT_SOURCE_DIR}/include)
 
 add_subdirectory(shader)
-aux_source_directory(src project_SOURCES)
+aux_source_directory(lib project_LIBRARY_SOURCES)
 
 enable_testing()
 add_subdirectory(test)
 
 set_source_files_properties(${project_SHADER_LIBRARY} PROPERTIES GENERATED TRUE)
 
-add_library(${CMAKE_PROJECT_NAME} SHARED ${project_SOURCES})
+add_library(${CMAKE_PROJECT_NAME} SHARED ${project_LIBRARY_SOURCES})
 add_dependencies(${CMAKE_PROJECT_NAME} ${project_SHADER_LIBRARY})
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${project_SHADER_LIBRARY})
 
