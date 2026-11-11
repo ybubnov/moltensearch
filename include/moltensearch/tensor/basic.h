@@ -1192,6 +1192,11 @@ protected:
 };
 
 
+using FloatTensor = tensor<float, 1>;
+using FloatTensor2d = tensor<float, 2>;
+using FloatTensor3d = tensor<float, 3>;
+
+
 template <typename T, std::size_t N, contiguous_container Container, std::size_t M>
 struct change_tensor_dimensions<tensor<T, N, Container>, M> {
     using type = tensor<T, M, Container>;
