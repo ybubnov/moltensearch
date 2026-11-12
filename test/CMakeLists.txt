@@ -6,7 +6,13 @@ set(project_TEST_SPEC ${CATCH_TEST_SPEC})
 
 find_package(Catch2 3 REQUIRED)
 
-file(GLOB project_TEST_SOURCES *.cc)
+set(project_TEST_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_accelerator.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_allocator.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_kernel_thread.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_tensor.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_turboquant.cc
+)
 
 
 foreach(project_TEST_SOURCE ${project_TEST_SOURCES})

@@ -4,7 +4,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-
 #include <moltensearch/accelerator.h>
 #include <moltensearch/tensor.h>
 

@@ -24,7 +24,7 @@ struct turboquant_mse {
 
     static std::tuple<FloatTensor, FloatTensor>
     generate_codebook(
-        std::size_t dim, std::size_t bits, std::size_t max_iter = 1000, float tol = 1e-12
+        std::size_t dim, std::size_t bits, std::size_t max_iter = 1000, double tol = 1e-12
     );
 };
 
