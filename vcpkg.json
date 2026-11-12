@@ -4,7 +4,8 @@
   "description": "Vulkan-accelerated vector search",
   "homepage": "https://github.com/ybubnov/lavasearch",
   "dependencies": [
-    "catch2",
+    {"name": "catch2", "host": true},
+    {"name": "mstch", "host": true},
     "gcem",
     "function2",
     "libzip",

@@ -12,6 +12,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_WARN_DEPRECATED OFF)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+include(TurboQuant)
+turboquant_generate_codebook(DIMENSIONS 128 BITS 4)
 
 include(CheckCXXSymbolExists)
 check_cxx_symbol_exists(__cpp_lib_move_only_function functional project_SUPPORTS_MOVE_ONLY_FUNCTION)
@@ -58,6 +62,7 @@ set_source_files_properties(${project_SHADER_LIBRARY} PROPERTIES GENERATED TRUE)
 add_library(${CMAKE_PROJECT_NAME} SHARED ${project_LIBRARY_SOURCES})
 add_dependencies(${CMAKE_PROJECT_NAME} ${project_SHADER_LIBRARY})
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${project_SHADER_LIBRARY})
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE TurboQuant::Codebooks)
 
 set_target_properties(
     ${CMAKE_PROJECT_NAME}
@@ -65,6 +70,7 @@ set_target_properties(
     VERSION ${project_LIBRARY_VERSION}
     SOVERSION ${project_LIBRARY_SOVERSION}
 )
+
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPIRV_REFLECT_USE_SYSTEM_SPIRV_H)
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${RAPIDHASH_INCLUDE_DIRS})
