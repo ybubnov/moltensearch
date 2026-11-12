@@ -16,6 +16,22 @@ set(CMAKE_WARN_DEPRECATED OFF)
 include(CheckCXXSymbolExists)
 check_cxx_symbol_exists(__cpp_lib_move_only_function functional project_SUPPORTS_MOVE_ONLY_FUNCTION)
 
+if (APPLE)
+    find_library(moltenvk_LIBRARY
+        NAMES MoltenVK
+        PATHS
+            "$ENV{VULKAN_SDK}/lib"
+            "$ENV{HOMEBREW_PREFIX}/lib"
+            "/opt/homebrew/lib"
+            "/usr/local/lib"
+        REQUIRED
+    )
+    add_library(Vulkan::Vulkan SHARED IMPORTED)
+    set_target_properties(Vulkan::Vulkan PROPERTIES IMPORTED_LOCATION "${moltenvk_LIBRARY}")
+else()
+    find_package(Vulkan REQUIRED)
+endif()
+
 find_package(VulkanHeaders CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED)
 find_package(SPIRV-Headers CONFIG REQUIRED)
@@ -28,7 +44,6 @@ endif()
 
 # RapidHash is a header-only library and is not available as a standalone CMake target.
 find_path(RAPIDHASH_INCLUDE_DIRS "rapidhash.h")
-find_library(moltenvk_LIBRARY NAMES MoltenVK PATHS "/opt/homebrew/Cellar/molten-vk/1.4.1/lib")
 
 include_directories(${PROJECT_SOURCE_DIR}/include)
 
@@ -55,10 +70,11 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPIRV_REFLECT_USE_SYSTE
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${RAPIDHASH_INCLUDE_DIRS})
 
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Vulkan::Headers)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${moltenvk_LIBRARY})
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Vulkan::Vulkan)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE SPIRV-Headers::SPIRV-Headers)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE unofficial::spirv-reflect)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE libzip::zip)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE gcem)
 
 if (NOT project_SUPPORTS_MOVE_ONLY_FUNCTION)
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE function2::function2)

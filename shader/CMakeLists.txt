@@ -39,7 +39,7 @@ add_custom_command(
         --filesync
         ${CMAKE_BINARY_DIR}/${project_SHADER_LIBRARY}
         ${CMAKE_CURRENT_BINARY_DIR}
-        --include '\*.spv'
+        --include *.spv
     VERBATIM
 )
 
